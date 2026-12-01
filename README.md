@@ -1112,7 +1112,7 @@ Transfer-IQ/
 | P1.21 | Multi-server compatibility | NOT STARTED | Harness available; provision independent server fixtures and run PROTO-01–18 matrix |
 | P1.22 | Protocol library decision | NOT STARTED | Final decision blocked on repeatable interoperability, security and performance evidence |
 | P1.23 | Transfer states/transitions | RESEARCHING | Provisional state machine documented; formal review pending |
-| P1.24 | Worker/concurrency model | RESEARCHING | Persistent workers and per-host/global limits recommended; load test pending |
+| P1.24 | Worker/concurrency model | RESEARCHING | Bounded worker-process proposal documented in formal design; no implementation/load test yet; review and prototype validation pending |
 | P1.25 | Durable jobs/restart recovery | RESEARCHING | SQLite durable queue and reconciliation recommended; crash test pending |
 | P1.26 | FTP/FTPS/SFTP resume semantics | RESEARCHING | Protocol-specific caveats documented; server tests pending |
 | P1.27 | Partial-file/finalisation | RESEARCHING | Temporary files, validation and rename strategy documented |
