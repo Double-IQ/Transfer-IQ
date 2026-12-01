@@ -80,25 +80,22 @@ def run_ftp(protocol: str, write_tests: bool) -> None:
             remote_name = f".transferiq-probe-{run_id}.bin"
             payload = (b"TransferIQ protocol probe\n" + secrets.token_bytes(4096))
             local_download: Path | None = None
-            remote_created = False
             try:
                 with tempfile.TemporaryDirectory(prefix="transferiq-probe-") as temp_dir:
                     local_source = Path(temp_dir) / "source.bin"
                     local_download = Path(temp_dir) / "download.bin"
                     local_source.write_bytes(payload)
                     report("upload binary probe", lambda: _ftp_upload(client, local_source, remote_name))
-                    remote_created = True
                     report("download binary probe", lambda: _ftp_download(client, remote_name, local_download))
                     if sha256_file(local_source) != sha256_file(local_download):
                         raise RuntimeError("SHA-256 mismatch after FTP round-trip")
                     print("PASS binary round-trip SHA-256")
             finally:
-                if remote_created:
-                    try:
-                        client.delete(remote_name)
-                        print(f"PASS cleanup remote probe: {remote_name}")
-                    except Exception as exc:
-                        print(f"WARN cleanup failed; remove remote file manually: {remote_name} ({exc})")
+                try:
+                    client.delete(remote_name)
+                    print(f"PASS cleanup remote probe: {remote_name}")
+                except Exception as exc:
+                    print(f"WARN cleanup failed or file was never created; check/remove if present: {remote_name} ({exc})")
     finally:
         try:
             client.quit()
@@ -177,21 +174,18 @@ def run_sftp(write_tests: bool) -> None:
                     local_source = Path(temp_dir) / "source.bin"
                     local_download = Path(temp_dir) / "download.bin"
                     local_source.write_bytes(payload)
-                    remote_created = False
                     try:
                         report("upload binary probe", lambda: sftp.put(str(local_source), remote_name, confirm=True))
-                        remote_created = True
                         report("download binary probe", lambda: sftp.get(remote_name, str(local_download)))
                         if sha256_file(local_source) != sha256_file(local_download):
                             raise RuntimeError("SHA-256 mismatch after SFTP round-trip")
                         print("PASS binary round-trip SHA-256")
                     finally:
-                        if remote_created:
-                            try:
-                                sftp.remove(remote_name)
-                                print(f"PASS cleanup remote probe: {remote_name}")
-                            except Exception as exc:
-                                print(f"WARN cleanup failed; remove remote file manually: {remote_name} ({exc})")
+                        try:
+                            sftp.remove(remote_name)
+                            print(f"PASS cleanup remote probe: {remote_name}")
+                        except Exception as exc:
+                            print(f"WARN cleanup failed or file was never created; check/remove if present: {remote_name} ({exc})")
         finally:
             sftp.close()
     finally:
