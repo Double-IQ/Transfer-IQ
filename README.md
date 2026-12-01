@@ -581,12 +581,51 @@ The state machine is authoritative in the engine and must be enforced by one tra
 
 #### F. Security and storage findings (P1.30–P1.35)
 
-**Credential storage:**
-- Desktop local mode: use OS credential stores where available (macOS Keychain, Windows Credential Locker, Linux Secret Service/KWallet). Python `keyring` supports these backends, but Linux availability depends on desktop/session services and packaging.
-- Headless remote mode: do not assume a desktop keyring exists. Use a dedicated owner-only secret file protected by OS permissions and/or a deployment secret manager; document backup and recovery. Consider an encrypted application vault only if a secure key-unlock lifecycle is designed.
-- SQLite stores non-secret connection metadata and opaque secret references only. Never store server passwords or private-key passphrases as plaintext fields.
-- Never return secrets to the PWA after saving; allow replacement/removal without revealing the stored value.
+**Credential storage — platform strategy:**
 
+| Deployment | Preferred store | Important constraints / fallback |
+|---|---|---|
+| Windows desktop local engine | Windows Credential Manager / Credential Locker through a native OS-backed provider | Scope entries to the TransferIQ service identity; test packaged and service-account behaviour. Do not assume a credential saved by an interactive user is visible to a Windows Service running as another identity. |
+| macOS desktop local engine | macOS Keychain through an OS-backed provider | Use an appropriate access group and access-control policy; test first-run prompts, locked keychain and app updates/signing identity. |
+| Linux desktop local engine | Secret Service-compatible store (for example GNOME Keyring) or KWallet where available | Desktop session services may be absent, locked or unavailable to a system service. Detect this explicitly; never silently fall back to plaintext. |
+| Linux headless remote engine | Dedicated secret manager where available; otherwise an owner-only secret file with restrictive permissions and a separately managed encryption key | Document service startup/unlock, key rotation, backup and restore. Do not depend on an interactive desktop keyring. |
+| Container deployment | Injected secret manager or mounted secret file with narrow read permissions | Secrets must not be embedded in image layers, environment dumps, Compose files committed to Git, or container logs. |
+
+Python `keyring` is a candidate abstraction, not a guarantee of secure or available storage on every platform. The engine must identify the active backend and fail closed when a secure backend is required but unavailable. A clearly labelled, explicit operator-managed alternative may be configured for headless deployments; plaintext SQLite or silent file fallback is prohibited.
+
+**Credential lifecycle and data contract (design proposal):**
+
+1. **Create:** the PWA submits a secret only over an authenticated, TLS-protected or same-origin local session. The engine validates the connection owner and secret type, writes the secret to the selected store, then stores only an opaque reference in the connection record.
+2. **Use:** workers resolve the reference at execution time through a narrow secret-store interface. Secrets are held in memory only for the duration needed; avoid copying them into job payloads, command-line arguments, logs, exception text or progress events.
+3. **Read:** the API returns secret-presence metadata (for example, `password_configured: true`), never the secret or a reversible representation. The UI displays a masked/configured state, not a value fetched from the engine.
+4. **Replace:** changing a password/key creates or updates the protected secret, verifies the new reference, then atomically updates the connection metadata. Remove the old secret only after the new reference is committed.
+5. **Delete:** deleting a connection revokes/cleans up its owned secret reference after active jobs are safely handled. Shared references, if ever supported, require explicit reference counting and must not be assumed in v1.
+6. **Rotate/revoke:** provide an explicit replace/remove operation; revocation prevents new jobs from using the old reference. Active workers must observe revocation at a safe boundary and must not silently continue with stale credentials after a defined policy point.
+7. **Backup/restore:** database backups contain references but not necessarily the secrets. The operator must back up the configured secret store separately using its supported secure method. Restore validation must detect missing references and report a recoverable connection configuration error, never substitute an empty/default credential.
+
+**Reference and ownership rules:**
+- Use an unguessable opaque identifier, not a username, hostname, path or secret-derived hash.
+- Bind each secret reference to an engine owner and connection; enforce ownership at every resolve, replace and delete operation.
+- Store provider/backend name and a non-sensitive secret version/status marker as metadata only. Do not store secret contents, private-key material, passphrases or access tokens in SQLite.
+- Keep SSH host-key trust records separate from login credentials. A trusted host key is security state and must be verified/pinned; it is not a password secret.
+- Imported SSH private keys should be handled as sensitive material. Prefer a user-selected file reference where the engine can securely access it, or import into the protected secret store; never persist an unprotected private-key path as though it were portable across devices.
+- Avoid environment variables as the normal runtime credential channel because they may be exposed through process inspection, diagnostics or crash dumps. Use OS secret APIs or protected files with strict permissions.
+
+**Failure behaviour:**
+- If the store is locked, missing, inaccessible or returns an error, do not attempt the connection and do not fall back to plaintext.
+- If a referenced secret is missing after restore or deletion, mark the connection as requiring credential repair and expose a safe actionable error.
+- If secret replacement fails, preserve the previous valid reference and report that the change was not applied.
+- If a secret is orphaned after a crash between secret creation and database commit, provide a reconciliation/cleanup routine that can identify stale TransferIQ-owned entries without enumerating or deleting unrelated OS credentials.
+
+**Minimum acceptance tests (not yet run):**
+- Confirm selected secure backend and identity under interactive desktop, packaged desktop and headless service contexts on each target OS.
+- Verify no plaintext secret appears in SQLite, API responses, WebSocket events, logs, exception traces, process arguments or diagnostic exports.
+- Test create, resolve, replace, failed replace, revoke, delete, missing reference, locked store, unavailable backend and permission-denied cases.
+- Test database-only restore, database-plus-secret-store restore, secret rotation and orphan cleanup.
+- Verify a Windows service identity cannot accidentally read another user's credential namespace; verify macOS access prompts and Linux session/keyring availability.
+- Verify remote/container secret injection does not expose values in image layers, source control, process listings or logs.
+
+**Provisional credential decision:** use OS-native secure stores for interactive local desktop deployments where the engine identity can access them; use an explicitly configured headless secret provider or protected secret file for remote deployments. SQLite stores opaque references and non-secret metadata only. This is a design direction, not a validated cross-platform implementation.
 **Threat model and required controls:**
 - SSRF: restrict protocols, ports and destination networks; resolve DNS and validate resulting IP addresses at connection time; defend against DNS rebinding and redirects/alternate address paths; block loopback, link-local, private and metadata-service ranges for remote engine outbound connections unless explicitly required and safely configured.
 - Filesystem: define allowed roots; canonicalise paths; prevent traversal and symlink escapes; enforce access checks on every operation; avoid trusting frontend path validation.
@@ -1118,8 +1157,8 @@ Transfer-IQ/
 | P1.27 | Partial-file/finalisation | RESEARCHING | Temporary files, validation and rename strategy documented |
 | P1.28 | Retry/backoff | RESEARCHING | Bounded backoff and permanent/transient error split documented |
 | P1.29 | Conflict handling | RESEARCHING | Ask/overwrite/skip/rename policies retained; race/atomicity design pending |
-| P1.30 | Platform secret stores | RESEARCHING | Desktop keyring and headless remote distinction documented |
-| P1.31 | SQLite metadata/secret references | RESEARCHING | Metadata-only DB and opaque secret references recommended |
+| P1.30 | Platform secret stores | RESEARCHING | Platform-by-platform backend strategy, identity constraints and fail-closed behaviour documented; provider availability/package tests pending |
+| P1.31 | SQLite metadata/secret references | RESEARCHING | Opaque owner/connection-scoped references, lifecycle, replacement/deletion, restore and orphan-cleanup rules documented; implementation/schema tests pending |
 | P1.32 | Authentication/session/revocation | RESEARCHING | Security requirements documented; detailed design pending |
 | P1.33 | Threat model | RESEARCHING | SSRF, path traversal, DNS rebinding, localhost and log leakage identified |
 | P1.34 | Destination/filesystem boundaries | RESEARCHING | Explicit roots and outbound restrictions recommended |
