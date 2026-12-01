@@ -223,6 +223,14 @@ Build a deliberately small test system, not the product:
 - Mozilla Support, local network/device permissions: https://support.mozilla.org/en-US/kb/control-personal-device-local-network-permissions-firefox
 - Apple Developer, Understanding local network privacy: https://developer.apple.com/documentation/technotes/tn3179-understanding-local-network-privacy
 
+#### Local communication PoC implementation record
+
+- **Source added:** `research/local-engine-poc/app.py`, `index.html`, `requirements.txt`, and `README.md`.
+- **Scope:** loopback-only FastAPI service; same-origin page/API/WebSocket; one-time terminal pairing code; short-lived in-memory bearer session; authenticated HTTP status and WebSocket ping/pong.
+- **Explicit exclusions:** no filesystem access, remote server connections, transfer operations, persistent credentials or production deployment.
+- **Current result:** source committed; execution and browser results are NOT YET VERIFIED.
+- **Next test:** run on a desktop machine with Python 3.10+, then record exact OS/browser versions and HTTP/WebSocket outcomes. Do not progress to filesystem or transfer functionality until this transport test is understood.
+
 ### Phase 1 consolidated research findings — 2026-12-01
 
 **Overall status: RESEARCHING.** Documentation research has advanced across all six work packages. No browser proof of concept, live protocol interoperability tests, deployment test or security test has yet been run. Findings below are provisional design recommendations, not proof of implementation.
@@ -350,7 +358,7 @@ The documentation supports the following working direction, subject to proof and
 7. SQLite durable job database; secrets stored outside SQLite.
 8. Protocol-aware resume only after identity validation and interoperability tests.
 
-**Phase 1 is not complete.** Outstanding gates include P1.12 browser communication PoC, real browser/platform checks, local filesystem PoC, remote deployment smoke test, protocol interoperability tests, transfer crash/recovery tests, and a reviewed security design.
+**Phase 1 is not complete.** A minimal same-origin local-engine PoC source has been committed under `research/local-engine-poc/`, but it has not yet been executed or browser-tested. Outstanding gates include real browser/platform checks, local filesystem PoC, remote deployment smoke test, protocol interoperability tests, transfer crash/recovery tests, and a reviewed security design.
 
 ### Work package C — Remote engine deployment
 
@@ -837,7 +845,7 @@ Transfer-IQ/
 | P1.9 | Local HTTPS and certificate approaches | RESEARCHING | Same-origin loopback delivery is leading candidate; validate |
 | P1.10 | Engine discovery and first-time pairing | RESEARCHING | Security requirements drafted; pairing flow still to design/test |
 | P1.11 | Token/session and WebSocket protection | RESEARCHING | Security requirements drafted; implement in PoC |
-| P1.12 | Minimal browser proof of concept | NOT STARTED | Build same-origin HTTP/WebSocket test and cross-origin comparison |
+| P1.12 | Minimal browser proof of concept | IN PROGRESS | Prototype source committed under research/local-engine-poc; execution and browser matrix still outstanding |
 | P1.13 | VPS/home-server/Docker comparison | RESEARCHING | Linux service primary, Docker optional; smoke test pending |
 | P1.14 | HTTPS/reverse proxy | RESEARCHING | Reverse proxy TLS termination recommended; validate deployment |
 | P1.15 | Startup/restart/health | RESEARCHING | systemd service and recovery requirements documented; test pending |
