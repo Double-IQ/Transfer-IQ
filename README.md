@@ -231,6 +231,81 @@ Build a deliberately small test system, not the product:
 - **Current result:** source committed; execution and browser results are NOT YET VERIFIED.
 - **Next test:** run on a desktop machine with Python 3.10+, then record exact OS/browser versions and HTTP/WebSocket outcomes. Do not progress to filesystem or transfer functionality until this transport test is understood.
 
+### Remote-engine deployment research — 2026-12-01
+
+**Scope:** P1.13–P1.17. Documentation research only; no VPS, home-server or Docker deployment has been provisioned or tested.
+
+#### Deployment options
+
+| Option | Advantages | Costs / risks | Current assessment |
+|---|---|---|---|
+| Linux host + systemd service | Native process supervision, startup on boot, restart policy, logs through journal, direct access to host storage and networking | Linux-specific service packaging; host configuration and upgrades must be managed | **Preferred first remote deployment target** |
+| Docker / Compose | Reproducible runtime, explicit volumes and port mappings, easier dependency isolation and migration | Volume ownership, backup, networking, container update and persistent-state management add complexity | Supported deployment option, not a prerequisite |
+| Home server | User-controlled storage and network; can run the same Linux service profile | Availability depends on power, ISP, router/NAT, dynamic DNS and local network security | Supported after VPS smoke test |
+| VPS | Predictable public reachability and always-on operation | Recurring cost, public attack surface, provider firewall and backup configuration | Best first remote-mode validation environment |
+
+#### Provisional reference deployment
+
+1. A supported Linux LTS host runs the TransferIQ engine as a dedicated, unprivileged service account.
+2. The engine listens only on a private loopback interface and a high, explicitly configured port; it is not directly exposed to the public internet.
+3. Caddy is the public HTTPS entry point and reverse-proxies API and WebSocket traffic to the engine. Caddy's documented reverse proxy supports WebSocket upgrades, and automatic HTTPS provisions and renews public certificates when DNS and reachability requirements are met.
+4. The host firewall exposes only the required public web ports. SSH administration is separately restricted. FTP/SFTP destination connections are outbound from the engine.
+5. Persistent application state, SQLite database, transfer staging area, logs and backups use explicitly defined directories with least-privilege ownership. These paths must be outside the disposable application release directory.
+6. Secrets are injected through a protected deployment mechanism or secret file with restrictive permissions; they are not baked into an image, committed to Git, or stored as plaintext in SQLite.
+7. A deployment health endpoint reports engine readiness, database access, queue-worker status and storage availability without exposing credentials, filesystem paths or server connection details.
+
+#### Service supervision and host hardening
+
+For the native Linux profile, use a systemd system service with:
+- a dedicated `User=` and `Group=`, no root execution;
+- `Restart=on-failure` with bounded restart-rate behaviour;
+- explicit working directory, environment/configuration file and writable state directories;
+- `NoNewPrivileges=yes`, and suitable filesystem/kernel sandboxing such as `ProtectSystem=`, `ProtectHome=`, `PrivateTmp=` and capability restrictions where compatible with the selected storage layout;
+- journald logging with secret redaction in the application itself;
+- graceful SIGTERM handling so active jobs are checkpointed before shutdown.
+
+Do not copy a generic hardened unit file blindly: TransferIQ needs access to configured local transfer roots and persistent state. The final unit must grant write access only to those approved paths and be tested against the actual filesystem layout. systemd documents both the recommended `Restart=on-failure` behaviour for long-running services and sandbox controls such as `ProtectSystem=` and `ProtectHome=`.
+
+#### Reverse proxy and network requirements
+
+- Caddy is the leading low-maintenance proxy candidate for the first deployment because it automates public certificate issuance/renewal and supports WebSocket proxying.
+- DNS must point to the host; public certificate issuance requires the relevant domain and network reachability. If ports 80/443 cannot be exposed, an alternate ACME challenge or managed TLS termination must be evaluated rather than assuming automatic issuance will work.
+- The proxy must preserve WebSocket upgrade behaviour and use deliberate read/write/stream timeouts suitable for long-lived sessions.
+- The backend must trust forwarded headers only from the local proxy and must not accept client-supplied forwarded identity or IP headers as authoritative.
+- The backend port must not be reachable externally. Verify this from outside the host.
+- Apply request body limits and rate limits at the proxy and application layers; large file transfer bodies need explicit, tested limits rather than arbitrary small defaults.
+- Restrict outbound engine connections to the intended transfer protocols and apply the SSRF/DNS-rebinding protections already identified in the security work package.
+
+#### Docker position
+
+Docker remains optional. If selected, prefer rootless operation where supported, run the application as a non-root UID, publish only the reverse proxy, keep the engine on an internal container network, and mount persistent state explicitly. Rootless Docker runs both daemon and containers without root privileges, reducing the impact of daemon/runtime compromise; it does not replace application-level authorisation, filesystem boundaries, outbound network controls or secure secret handling. Test UID/GID ownership and backup/restore of mounted volumes before recommending Docker as the default.
+
+#### Deployment acceptance tests still required
+
+| Test ID | Test | Pass condition |
+|---|---|---|
+| DEP-01 | Clean install on supported Linux LTS | Reproducible documented install with no manual source edits |
+| DEP-02 | Boot and crash recovery | Service starts on boot and restarts after an unexpected process failure |
+| DEP-03 | Graceful restart | Engine checkpoints jobs and reports recoverable state after restart |
+| DEP-04 | Public exposure | Only intended proxy ports are externally reachable; engine port is private |
+| DEP-05 | HTTPS renewal | Valid certificate is issued and renewal is demonstrated |
+| DEP-06 | API and WebSocket proxy | Authenticated API and sustained WebSocket session work through HTTPS |
+| DEP-07 | Persistent storage | Jobs and history survive service/container restart |
+| DEP-08 | Backup and restore | Database and required state restore to a clean test host with integrity verified |
+| DEP-09 | Permissions | Engine cannot write outside configured state and approved transfer roots |
+| DEP-10 | Logs and diagnostics | Useful failure details are retained without secrets or sensitive payloads |
+| DEP-11 | Resource limits | Large transfer and multiple sessions do not exhaust memory, disk or file descriptors |
+| DEP-12 | Home-server variant | NAT/DNS/firewall setup is documented and externally validated |
+
+**Provisional decision:** Native Linux + systemd + Caddy is the first remote deployment profile to validate. Docker is a secondary supported packaging route, not a requirement. This is a research recommendation only; P1.13–P1.17 remain open until the deployment tests pass.
+
+**Sources:**
+- systemd service restart behaviour: https://www.freedesktop.org/software/systemd/man/latest/systemd.service.html
+- systemd execution sandboxing and state directories: https://www.freedesktop.org/software/systemd/man/latest/systemd.exec.html
+- Caddy automatic HTTPS: https://caddyserver.com/docs/automatic-https
+- Caddy reverse proxy and WebSocket support: https://caddyserver.com/docs/caddyfile/directives/reverse_proxy
+- Docker rootless mode: https://docs.docker.com/engine/security/rootless/
+
 ### Phase 1 consolidated research findings — 2026-12-01
 
 **Overall status: RESEARCHING.** Documentation research has advanced across all six work packages. No browser proof of concept, live protocol interoperability tests, deployment test or security test has yet been run. Findings below are provisional design recommendations, not proof of implementation.
