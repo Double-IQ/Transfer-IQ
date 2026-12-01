@@ -536,6 +536,49 @@ The state machine is authoritative in the engine and must be enforced by one tra
 
 **Provisional recommendation E:** SQLite-backed durable queue with a single authoritative job state machine, worker leases/heartbeats, restart reconciliation, temporary-file staging and protocol-specific resume capability flags. Do not promise universal resume.
 
+#### Worker execution and concurrency model (P1.24) — design proposal
+
+**Separation of responsibilities**
+- The API process validates requests, authorises users, writes durable job commands and streams state/events. It does not perform FTP/SFTP file I/O.
+- A scheduler claims eligible jobs from SQLite using a short transaction, assigns a unique lease token and expiry, and dispatches work to a bounded worker pool.
+- Protocol adapters perform blocking network and file operations outside the API event loop. The initial `ftplib` and Paramiko candidates are synchronous, so their calls must never run directly in async request handlers.
+- Workers report state transitions and checkpoints through a narrow engine-owned persistence interface. A worker cannot choose arbitrary state transitions or write another worker's jobs.
+- A separate event publisher reads committed state changes and sends authorised WebSocket notifications. WebSocket delivery is advisory; clients can always resynchronise from the job API/database.
+
+**Initial execution choice**
+1. Keep the API/scheduler and transfer execution as logically separate components, even if they initially ship in one application package.
+2. Start with a small, bounded pool of worker processes for transfer execution. Each process owns its protocol connection and file handles; no live FTP/SFTP client object is shared between processes.
+3. Use process isolation for blocking I/O and fault containment. A worker process is not forcibly killed as the normal pause/cancel mechanism: it receives a durable stop request and exits at a safe checkpoint. A supervisor may terminate an unresponsive worker after a configured grace period; its lease expires and the job enters restart reconciliation.
+4. Keep worker count and per-host concurrency configurable. Begin conservatively (for example, two global workers and one active transfer per destination host) and raise limits only after measurements on target hardware and representative servers. These are test defaults, not final product limits.
+5. Do not introduce a distributed broker or multi-host scheduler for version 1.0. SQLite plus a single-host scheduler is the simplest fit for the current single-engine architecture. Revisit a broker/database change only if measured scale or multi-engine requirements justify it.
+
+**Concurrency controls**
+- Enforce global active-job limit, per-host active-job limit, per-protocol connection limit, and optional per-user limit in the scheduler—not only in the UI.
+- Reserve capacity transactionally so two scheduler loops cannot claim the same slot/job.
+- Apply bounded queues and backpressure. Reject or leave jobs queued when limits are reached; never spawn an unbounded thread/process per transfer.
+- Give each network operation explicit connect, control-channel, data-channel and idle timeouts. A stalled worker must not hold a lease forever.
+- Use per-job temporary paths and unique names to prevent concurrent jobs colliding. Detect conflicting writes to the same final destination before transfer and recheck immediately before finalisation.
+- Keep SQLite write transactions short. Never hold a database transaction open while waiting for network or disk I/O. Use WAL only on a local filesystem, with a single-host deployment; do not share the database over NFS/SMB.
+- Use a single authoritative job state/version and lease token. Progress events from expired or superseded workers are rejected.
+- Avoid nested concurrency inside protocol libraries until measured; account for worker processes, protocol-level parallelism and per-host limits together.
+
+**Pause, cancellation and shutdown**
+- Pause/cancel are cooperative durable commands. Workers check them between bounded read/write chunks and before verification/finalisation.
+- A transfer cannot always be paused instantly inside a blocked socket operation; finite I/O timeouts bound the delay.
+- On graceful shutdown, stop claiming new jobs, signal active workers, allow a configured checkpoint grace period, persist recoverable state, then exit. On forced termination, rely on lease expiry and the restart reconciliation matrix.
+- A cancelled transfer must not be reported as cancelled until the worker has stopped and partial-file cleanup or retention status is known. If cleanup outcome is ambiguous, use `NEEDS_ATTENTION`.
+
+**Tests required before approval**
+- Saturate global and per-host limits and verify no excess connections are created.
+- Run simultaneous transfers to different hosts and confirm independent progress.
+- Disconnect the browser while jobs continue in the engine.
+- Pause/cancel during connect, transfer, verification and finalisation; confirm safe outcomes and bounded response time.
+- Kill a worker during network I/O and during final rename; confirm lease expiry and safe reconciliation.
+- Hold SQLite busy/locked conditions and confirm bounded retries without lost or duplicated jobs.
+- Verify memory, process count, file descriptors and throughput under load; ensure limits prevent resource exhaustion.
+
+**Status:** Architecture proposal only. No worker implementation, load test or crash test has been run. P1.24 remains RESEARCHING until the execution model is reviewed and validated in a prototype.
+
 #### F. Security and storage findings (P1.30–P1.35)
 
 **Credential storage:**
