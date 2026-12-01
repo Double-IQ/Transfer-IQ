@@ -682,17 +682,120 @@ Python `keyring` is a candidate abstraction, not a guarantee of secure or availa
 - Verify no password, raw pairing code, token, cookie or secret material appears in database dumps, logs, errors, WebSocket payloads or diagnostic exports.
 
 **Provisional authentication decision:** single-owner engine deployment in v1; out-of-band owner provisioning for remote mode; short-lived one-time pairing for local mode; opaque high-entropy server-side sessions with hashed token storage and rotation; browser cookie-based same-origin sessions with CSRF and strict Origin/Host validation. Exact expiry values and cookie behaviour remain subject to browser and deployment tests. No production authentication implementation exists yet.
-**Threat model and required controls:**
-- SSRF: restrict protocols, ports and destination networks; resolve DNS and validate resulting IP addresses at connection time; defend against DNS rebinding and redirects/alternate address paths; block loopback, link-local, private and metadata-service ranges for remote engine outbound connections unless explicitly required and safely configured.
-- Filesystem: define allowed roots; canonicalise paths; prevent traversal and symlink escapes; enforce access checks on every operation; avoid trusting frontend path validation.
-- Local engine: bind to loopback only; require explicit pairing; use short-lived, revocable sessions; strict Origin/Host validation; CSRF protection; rate limits; no unauthenticated file or transfer actions. Consider DNS-rebinding attacks and malicious websites targeting localhost.
-- Remote API: TLS, secure password hashing if passwords are used, session expiry/revocation, per-resource authorisation, request limits, audit-safe logs and rate limiting.
-- SSH: verify host keys and alert on changed keys; no `AutoAddPolicy`-style silent trust.
-- TLS: certificate and hostname validation must remain enabled; do not offer a “disable verification” normal workflow.
-- Logs: redact credentials, private keys, tokens, connection strings and sensitive file contents. Sanitize remote filenames and protocol error text.
-- Database: migrations, restrictive file permissions, tested backups/restores, retention policy and protection against copying live SQLite files without a consistent backup method.
+#### Threat model and abuse cases (P1.33)
 
-**Database recommendation:** SQLite is suitable for a single-engine, single-host deployment at initial scale. WAL can improve reader/writer concurrency, but WAL requires processes to be on the same host and is not suitable for a database shared over a network filesystem. Use transactions, a single-writer discipline where appropriate, busy timeouts and tested backup API/consistent snapshots. Revisit PostgreSQL only if multi-engine shared state or demonstrated concurrency requirements justify it.
+Security decisions must be enforced by the engine, not merely by the PWA. Treat every browser request, remote server response, filename, directory listing, protocol message and imported connection profile as untrusted input.
+
+**Trust boundaries and protected assets:**
+- Local engine boundary: an untrusted website or process may attempt to contact localhost; a local engine is not trusted solely because traffic originates from loopback.
+- Remote engine boundary: authenticated browser clients are still untrusted and may be compromised; the engine must protect its host filesystem, network position, credentials and other sessions.
+- Protocol boundary: FTP/FTPS/SFTP servers are external systems. Even an authenticated server can return malformed, hostile or unexpectedly large listings, metadata and error strings.
+- Protected assets include local/remote files, connection credentials, SSH trust records, session tokens, job state, audit records, filesystem roots and engine availability.
+
+**Threats and mandatory controls:**
+
+| Threat | Attack path / impact | Required engine-side controls |
+|---|---|---|
+| SSRF and internal-network pivoting | A remote engine is instructed to connect to loopback, private infrastructure, cloud metadata or internal admin services | Apply destination policy before every connection; validate literal IPs and all DNS answers; reject prohibited address classes; connect only to a validated resolved address; revalidate on reconnect; restrict ports and protocols; block redirects/alternate endpoints unless explicitly validated. |
+| DNS rebinding / resolution changes | A hostname resolves to a permitted address during validation and a prohibited address at connection time | Resolve once per attempt, validate every returned A/AAAA address, pin the selected validated address for that connection while preserving TLS hostname verification, and repeat validation for each new connection. Reject mixed permitted/prohibited answers by default. |
+| Path traversal and symlink escape | Crafted paths or symlinks escape an authorised local root | Canonicalise and validate paths in the engine; enforce root containment at every operation; use directory-handle-relative operations and no-follow semantics where supported; defend against time-of-check/time-of-use races; do not rely only on string-prefix checks. |
+| Unauthorised filesystem access | API caller supplies arbitrary local paths or reuses another user's identifiers | Restrict engine-visible roots; enforce owner and root permissions on every list/read/write/rename/delete; use least-privilege OS accounts; never expose unrestricted filesystem APIs. |
+| Malicious remote listings and filenames | Control characters, terminal/HTML injection, path separators, invalid encodings or huge listings affect UI, logs or local paths | Treat names as opaque data; safely encode for UI; strip/control-render control characters; bound listing sizes and field lengths; parse protocol formats defensively; keep remote path semantics separate from local paths. |
+| Resource exhaustion | Slow servers, endless listings, huge files, many jobs, decompression or stalled sockets exhaust workers, memory, disk or file descriptors | Finite connect/read/write timeouts; bounded workers and queues; per-host and global concurrency; streaming I/O; listing/page limits; disk-space checks; request/body limits; cancellation deadlines; rate limits and backpressure. |
+| WebSocket abuse | Cross-origin socket attempts, unauthorised job subscriptions, message floods or stale sessions | Exact Origin/Host allowlist; authenticate handshake; authorise every subscription; validate message schema and size; rate-limit; enforce heartbeat/idle timeout; re-check session revocation and close promptly. |
+| Credential and token leakage | Secrets appear in URLs, logs, exceptions, crash dumps, diagnostics or events | Redaction at structured logging boundary; no secrets in URLs or process arguments; minimise in-memory copies; never return secret values; restrict diagnostics and backups; test for canary-secret leakage. |
+| TLS/SSH downgrade or impersonation | Invalid certificates or changed SSH host keys are accepted | Keep certificate and hostname validation enabled; require explicit FTPS data-channel protection; pin/verify SSH host keys; fail closed on unknown/changed keys unless the user completes an explicit trust workflow. |
+| Database theft/corruption | SQLite or backups expose sessions, job metadata or allow state tampering | Restrictive OS permissions; keep secret values outside SQLite; hash session tokens; consistent backups; integrity checks; tested restore and migration procedures. |
+| Localhost request forgery | Malicious web page targets a local engine endpoint | Bind loopback only; strict Host and Origin checks; pairing/session authentication; CSRF controls; no state-changing unauthenticated endpoints; reject unexpected content types and cross-origin preflights. |
+
+**Protocol-specific handling:**
+- FTP/FTPS: do not interpret server-supplied listing names as trusted local paths. Bound response sizes and parsing time. Use passive mode by default for compatibility, while applying the same outbound destination policy to data-channel endpoints; do not blindly trust a server-provided data address. Active mode, if supported, needs a separately reviewed firewall and callback policy.
+- FTPS: require a verified TLS control connection and protected data channel (`PROT P`); never silently downgrade to plaintext after a certificate or TLS failure.
+- SFTP: verify host keys against an explicit trust store; reject unknown or changed keys by default. Bound channel, packet, listing and file-operation timeouts; do not follow server-provided symlinks outside authorised remote paths without an explicit policy.
+- All adapters: convert low-level exceptions into safe typed errors; preserve diagnostic detail only in redacted logs; never render raw protocol text as trusted HTML.
+
+**Security verification plan (not yet executed):**
+- Test prohibited IPv4/IPv6 destinations, mixed DNS answers, DNS changes between attempts, IPv4-mapped IPv6, unusual numeric IP forms and port-policy bypasses.
+- Test localhost DNS-rebinding and malicious Origin/Host requests against local mode.
+- Test `../`, absolute paths, encoded separators, Unicode normalization edge cases, symlink swaps and concurrent rename/delete races at each filesystem boundary.
+- Fuzz FTP directory listings and SFTP names/attributes with control characters, invalid encodings, oversized fields and truncated responses.
+- Simulate slow-drip servers, stalled data channels, excessive listings, many simultaneous jobs, disk-full and worker termination.
+- Test WebSocket cross-origin access, token/session revocation, unauthorised subscriptions, oversized messages and event floods.
+- Inject canary passwords, private keys and tokens; scan database, logs, exceptions, API responses, WebSocket events and diagnostic bundles for leakage.
+
+#### Destination policy and filesystem boundaries (P1.34)
+
+**Outbound server destination policy:**
+- The engine, not the UI, owns destination validation. A connection profile stores a hostname/IP, protocol and port, but cannot grant itself permission to reach a network range.
+- Default remote-engine policy blocks loopback, link-local, unspecified, multicast, reserved and private/internal address ranges, including IPv4 and IPv6 equivalents and cloud metadata endpoints. This prevents a remote TransferIQ instance from becoming a general internal-network proxy.
+- Because local desktop users commonly connect to NAS devices and LAN servers, local mode may permit private LAN ranges by default only after explicit product/security review; loopback and link-local remain restricted unless a specific supported use case requires them. The user must be able to see the resolved destination before connecting.
+- Remote operators may explicitly allow selected private CIDRs for trusted internal deployments. Such exceptions are administrator-controlled, narrow, visible in diagnostics and audited; never permit a client profile to add its own exception.
+- Initially allow only required protocols (FTP, explicit FTPS, SFTP) and documented ports. Custom ports can be supported, but must still pass address and policy checks. Reject unsupported schemes, URL credentials, embedded control characters and ambiguous host syntax.
+- Resolve and validate at connection time, validate all A/AAAA answers, reject mixed safe/unsafe results by default, and connect to the exact validated address. Preserve the original hostname for TLS certificate validation and SSH known-host matching. Re-run policy for reconnects and any separate data-channel connection.
+- No automatic redirect or protocol fallback. If a server advertises a separate data endpoint, validate it against policy; reject a destination that changes host unexpectedly unless the protocol-specific policy explicitly permits it.
+
+**Filesystem authority model:**
+- Each engine has one or more configured filesystem roots. The default root is a dedicated TransferIQ data/workspace directory, not the operating-system root, home directory or entire mounted filesystem.
+- Local desktop mode can offer a user-approved root picker, but the engine persists the approved canonical root and enforces it independently of browser state. A user may add/remove roots through an authenticated, auditable settings flow.
+- Remote mode exposes only operator-configured roots on the remote host. The PWA cannot browse the phone/laptop filesystem through a remote engine; local device files require a browser-mediated upload/download workflow.
+- All file operations are expressed as root ID plus a relative path. Do not accept arbitrary absolute paths from clients. The engine resolves the root ID for the authenticated owner, validates each path segment, rejects traversal and enforces containment after resolution.
+- Defend against symlink escapes and time-of-check/time-of-use races. Prefer descriptor-relative operations rooted at an already-open directory handle, with no-follow flags where supported. Where the platform cannot guarantee safe semantics, fail closed or use a narrowly scoped implementation with explicit tests.
+- Separate local filesystem paths from remote FTP/SFTP paths in types and API schemas. Remote paths are interpreted by the remote protocol adapter and must never be concatenated into local paths.
+- Define operation permissions per root (browse, download/read, upload/create, overwrite, rename, delete). Default to least privilege; destructive operations require explicit UI confirmation and server-side revalidation.
+- Enforce file-size, path-length, depth, listing-count, concurrent-open and disk-space limits. Use unique staging files within the authorised destination filesystem, verify content before finalisation, and prevent overwrite races with atomic operations where supported.
+- Run the engine under a dedicated unprivileged OS identity. Do not grant administrator/root privileges for normal transfer operations. Service-level filesystem permissions are an independent outer boundary.
+
+**Boundary acceptance tests (not yet run):**
+- Verify each configured root can be browsed and operated on only by its owner and allowed operation set.
+- Prove traversal, encoded traversal, symlink escape and symlink-swap attempts cannot read, overwrite or delete files outside roots.
+- Verify path handling on Windows drive letters/UNC paths, POSIX absolute paths, case sensitivity, Unicode normalization and reserved names.
+- Verify local and remote modes expose only their respective engine-side filesystems and do not confuse remote protocol paths with local paths.
+- Verify remote outbound policy blocks internal/metadata addresses by default and permits only explicit operator CIDR exceptions.
+- Verify FTP data-channel endpoint validation and reconnect-time DNS revalidation.
+- Verify service OS identity cannot access unrelated user data or privileged system files.
+
+#### Database migration, backup, restore and retention (P1.35)
+
+**Database and migration model:**
+- SQLite remains the v1 single-engine, single-host database candidate. It is not a shared database for multiple hosts and must not be placed on a network filesystem. WAL mode is suitable only when all database processes are on the same host and the filesystem supports its locking/shared-memory requirements.
+- Use a migration framework or a small explicit versioned migration runner. Store a schema version in a migration table; migrations are ordered, deterministic, idempotent where practical and applied before the API accepts traffic.
+- Each migration declares preconditions, transactional behaviour, postconditions and rollback/forward-repair strategy. Prefer transactional DDL where SQLite supports it. For operations that cannot be safely rolled back, take and verify a pre-migration backup first.
+- Never edit production schema ad hoc at runtime. Refuse startup on an unknown newer schema; do not silently downgrade or discard columns. Back up before upgrade and record migration ID, timestamp, duration and result without recording sensitive row values.
+- Enforce foreign keys, unique constraints, check constraints and indexes for owner/resource relationships and job-state invariants. Use parameterised SQL, bounded transactions, busy timeouts and a single-writer discipline where appropriate.
+- Keep secrets outside SQLite. Session tokens are stored only as hashes; credential references are opaque. Database encryption at rest is an OS/storage deployment responsibility unless a separately reviewed database-encryption design is adopted.
+
+**Backup policy:**
+- Provide an engine-controlled backup operation using SQLite's online backup API (or an equivalent consistent snapshot procedure). Do not tell operators to copy only the live `.db` file while WAL is active; the WAL/SHM sidecars and transaction state can make a naive copy incomplete.
+- A backup set includes the consistent database snapshot, schema/application version, backup timestamp and a manifest. Secret-store backup is separate and must use the selected provider's secure export/backup method; never export secrets into the ordinary database archive.
+- Protect backup files with restrictive permissions and encryption at rest appropriate to the deployment. Remote backups should be transferred to a separate failure domain and access-controlled. Do not put backups in a publicly served directory.
+- Initial proposed retention for operator review: daily backups for 7 days and weekly backups for 4 weeks, with configurable policy and disk-space monitoring. This is a starting point, not a confirmed user retention requirement.
+- Document that restoring a database without its corresponding secret store may restore connection metadata but leave credentials unavailable; mark those connections for credential repair rather than silently failing authentication or substituting empty secrets.
+
+**Restore and disaster recovery sequence:**
+1. Stop the engine and prevent new jobs from being claimed.
+2. Preserve the current database and data directory for forensic/recovery purposes.
+3. Restore the database snapshot and required application version; validate ownership and file permissions.
+4. Restore the corresponding secret-store material through its supported secure process, or explicitly mark missing credentials as requiring repair.
+5. Run schema/integrity checks and migration compatibility checks before accepting requests.
+6. Reconcile transfer jobs against staging files and remote endpoints; do not blindly resume ambiguous transfers. Jobs with uncertain external state enter `NEEDS_ATTENTION`.
+7. Revoke sessions if session records or server-side token material cannot be trusted; require owner re-authentication.
+8. Start the engine in a restricted recovery mode, verify health and audit results, then re-enable scheduling.
+
+**Integrity, retention and privacy:**
+- Run SQLite integrity checks as part of scheduled maintenance and after abnormal shutdown/restore; report failures and preserve the damaged database rather than overwriting evidence.
+- Define retention by record type: active jobs and their staging data are retained until resolved; completed transfer history follows a configurable policy; audit/security events have a separate policy; temporary files and orphaned staging files are cleaned only after reconciliation proves they are not owned by a live job.
+- Proposed initial defaults for discussion: retain completed job history for 90 days and security audit events for 180 days. These are provisional values and must be configurable and reviewed against privacy, disk usage and operational needs.
+- Do not automatically delete user files as part of database retention. File cleanup is limited to engine-created temporary/staging artifacts whose ownership and age are verified.
+- Backups inherit the sensitivity and retention requirements of the data they contain. Expired backups must be securely removed according to the host's storage capabilities.
+
+**Recovery objectives and acceptance tests (not yet validated):**
+- Set and publish service-specific recovery objectives before release. Initial engineering targets for evaluation: RPO no worse than the most recent successful scheduled backup; RTO within 4 hours for a documented single-host restore. These are targets for testing, not guarantees.
+- Test migration from every released schema version, interrupted migration, failed migration, unknown future schema, backup during active transfers, WAL checkpointing, restore to a clean host and restore with missing secret-store data.
+- Test database corruption detection, disk-full behaviour, permission failures, backup encryption/access control, retention expiry and backup deletion.
+- Test recovery reconciliation for every durable job state, orphaned staging files, finalisation in progress and a remote transfer whose completion is ambiguous.
+- Verify restored sessions are either valid under the documented key continuity policy or revoked; verify no raw secrets appear in backup archives.
+
+**Provisional P1.35 decision:** use versioned SQLite migrations, transactional schema changes, engine-managed consistent backups, separately protected secret-store backups, explicit restore reconciliation and configurable retention. SQLite remains single-host only; PostgreSQL is a future scale-out decision, not a v1 prerequisite.
 
 **Provisional recommendation F:** use OS keyring for interactive desktop local mode where reliably available; use a separately secured secret mechanism for headless remote mode. Keep SQLite metadata-only. Threat-model and test SSRF, path traversal, DNS rebinding, local-origin attacks, credential leakage and recovery before release.
 
@@ -1216,9 +1319,9 @@ Transfer-IQ/
 | P1.30 | Platform secret stores | RESEARCHING | Platform-by-platform backend strategy, identity constraints and fail-closed behaviour documented; provider availability/package tests pending |
 | P1.31 | SQLite metadata/secret references | RESEARCHING | Opaque owner/connection-scoped references, lifecycle, replacement/deletion, restore and orphan-cleanup rules documented; implementation/schema tests pending |
 | P1.32 | Authentication/session/revocation | RESEARCHING | Single-owner model, local pairing, remote owner bootstrap, password hashing, opaque rotating sessions, CSRF, Origin/Host and WebSocket authorisation designed; implementation and attack tests pending |
-| P1.33 | Threat model | RESEARCHING | SSRF, path traversal, DNS rebinding, localhost and log leakage identified |
-| P1.34 | Destination/filesystem boundaries | RESEARCHING | Explicit roots and outbound restrictions recommended |
-| P1.35 | Database migration/backup/retention | RESEARCHING | SQLite WAL limits and backup requirements documented; implementation tests pending |
+| P1.33 | Threat model | RESEARCHING | Trust boundaries, SSRF/DNS rebinding, malicious protocol data, WebSocket abuse, resource exhaustion and leakage controls specified; threat testing pending |
+| P1.34 | Destination/filesystem boundaries | RESEARCHING | Engine-enforced outbound address policy, operator CIDR exceptions, root-scoped filesystem authority and symlink-race protections specified; implementation tests pending |
+| P1.35 | Database migration/backup/retention | RESEARCHING | Versioned migrations, SQLite-consistent backups, separate secret-store recovery, job reconciliation and provisional retention/RPO/RTO defined; restore tests pending |
 
 ## Research decision register
 
