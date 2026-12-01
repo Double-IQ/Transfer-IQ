@@ -476,6 +476,52 @@ Recommended initial state model:
 - Permanent or ambiguous failure becomes `FAILED` or `NEEDS_ATTENTION`.
 - State transitions must be validated centrally; terminal states cannot be silently reopened.
 
+##### Formal transfer state and recovery contract (design proposal)
+
+The state machine is authoritative in the engine and must be enforced by one transition function/service. API handlers and protocol adapters must not update job states directly.
+
+| Current state | Permitted next state(s) | Meaning / guard |
+|---|---|---|
+| `QUEUED` | `VALIDATING`, `CANCELLED` | Worker claims the job, or user cancels before work begins |
+| `VALIDATING` | `CONNECTING`, `FAILED`, `NEEDS_ATTENTION`, `CANCEL_REQUESTED` | Paths, permissions, destination policy, source identity and required settings checked |
+| `CONNECTING` | `TRANSFERRING`, `RETRY_WAIT`, `FAILED`, `NEEDS_ATTENTION`, `CANCEL_REQUESTED` | Connection and trust checks completed; permanent trust/auth failures do not enter retry loops |
+| `TRANSFERRING` | `VERIFYING`, `PAUSED`, `RETRY_WAIT`, `FAILED`, `NEEDS_ATTENTION`, `CANCEL_REQUESTED` | Progress checkpoint committed; cancellation/pause takes effect at a safe I/O boundary |
+| `VERIFYING` | `FINALISING`, `RETRY_WAIT`, `FAILED`, `NEEDS_ATTENTION`, `CANCEL_REQUESTED` | Size/checksum/source identity checks complete or a clear failure reason is recorded |
+| `FINALISING` | `COMPLETED`, `NEEDS_ATTENTION`, `FAILED` | Final rename/commit is attempted; recovery must determine whether it already happened |
+| `RETRY_WAIT` | `VALIDATING`, `CANCELLED`, `NEEDS_ATTENTION` | Retry time reached; revalidate source, destination and credentials before reconnecting |
+| `PAUSED` | `VALIDATING`, `CANCELLED` | User resumes; all identities and capabilities are revalidated |
+| `CANCEL_REQUESTED` | `CANCELLED`, `NEEDS_ATTENTION` | Worker confirms safe stop and cleanup, or cannot determine cleanup outcome |
+| `NEEDS_ATTENTION` | `VALIDATING`, `CANCELLED` | User explicitly chooses a safe recovery/retry action or cancels |
+| `COMPLETED`, `FAILED`, `CANCELLED` | none | Terminal records are immutable; a retry creates a linked new attempt/job |
+
+**Transition invariants**
+- Every transition is committed in a database transaction with a timestamp, reason code and job version. Reject stale updates using optimistic version checks.
+- A worker must hold a time-limited lease before performing work. Lease renewal and progress checkpoints are persisted; after a crash, an expired lease can be reclaimed.
+- A worker may emit progress only for the current lease/version. Late events from an old worker must be ignored.
+- Persist intent before irreversible external operations. In particular, record that finalisation is starting before rename, then reconcile the destination after a crash before retrying the rename.
+- Progress bytes are observations, not proof of durable remote content. Checkpoint only at defined I/O boundaries and reconcile against actual source/destination state after restart.
+- User pause/cancel requests are durable commands. They do not claim completion until the worker acknowledges a safe stopping point.
+- A retry is a new attempt under the same logical job or a linked new job according to the final history model; attempt count and prior failure remain auditable.
+
+##### Restart reconciliation matrix
+
+| Persisted state at engine restart | Required recovery action |
+|---|---|
+| `QUEUED` | Leave queued; eligible worker may claim it |
+| `VALIDATING` / `CONNECTING` | Expire old lease; restart validation and connection from the beginning |
+| `TRANSFERRING` | Expire old lease; inspect local staging and remote partial file; verify source identity and resume capability before any append |
+| `VERIFYING` | Re-run verification against actual bytes; do not trust a previous in-memory result |
+| `FINALISING` | Inspect both temporary and final destination names; determine whether rename/commit succeeded; never blindly overwrite |
+| `RETRY_WAIT` | Preserve scheduled retry time; revalidate before retry |
+| `PAUSED` | Keep paused until explicit user resume |
+| `CANCEL_REQUESTED` | Inspect worker/partial state, finish safe cleanup if possible, otherwise mark `NEEDS_ATTENTION` |
+| `COMPLETED` / `FAILED` / `CANCELLED` | Preserve terminal record; no automatic restart |
+
+**Minimum durable job record (proposal):** immutable job ID; logical operation and direction; protocol and connection reference; source/destination identifiers; local/remote staging and final paths; expected size and validated source identity where available; confirmed byte checkpoint; current state and monotonically increasing version; attempt/retry schedule; worker lease owner/expiry; created/updated/started/finished timestamps; final verification result; redacted error code; and a link to prior attempts. Credentials remain referenced through the secret manager and are never copied into the job record.
+
+**Crash-safety rule:** Transfer execution is at-least-once after recovery, not exactly-once. External FTP/SFTP operations may have succeeded even when the engine crashed before recording the result. Every retry/recovery step must therefore be idempotent or reconcile remote state before repeating it. If the outcome cannot be established safely, stop in `NEEDS_ATTENTION` rather than risk overwriting or corrupting data.
+
+
 **Recovery rules:**
 - Persist source/destination identity, protocol, remote path, local staging path, expected size when known, bytes confirmed, timestamps, retry count, and a redacted error code/message.
 - Use unique temporary/partial destination names. Do not expose a partial file under its final name unless the user explicitly chooses that policy.
