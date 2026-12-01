@@ -360,20 +360,100 @@ See the preliminary findings and proof-of-concept design recorded earlier in thi
 
 #### D. FTP / FTPS / SFTP library evaluation (P1.18–P1.22)
 
-| Candidate | Strengths | Risks / validation | Provisional position |
+**Research conclusion:** The current Python candidates are suitable for focused prototypes, but documentation review is not interoperability evidence. The implementation must hide library-specific details behind protocol adapters and expose server capabilities to the transfer manager.
+
+##### Candidate comparison
+
+| Candidate | What it covers well | Integration considerations | Current position |
 |---|---|---|---|
-| Python standard-library `ftplib` / `FTP_TLS` | No extra dependency; explicit FTPS support; `prot_p()` enables TLS-protected data channel | Synchronous API; implement timeouts, cancellation strategy, passive-mode handling and strict certificate validation; test server quirks | Preferred FTP/explicit-FTPS baseline candidate |
-| Paramiko | Mature SSH/SFTP library; host-key stores and verification; familiar API; transfer callbacks and streaming helpers | Synchronous/blocking; must isolate blocking operations from async API event loop; carefully configure reject-unknown-host-key policy | Preferred SFTP baseline candidate for simpler first implementation |
-| AsyncSSH | Native asyncio SSH/SFTP; async client operations and recursive file transfer support | Additional async library/API learning; verify host-key policy, supported key formats and compatibility with target servers | Strong alternative if prototype shows Paramiko integration is awkward or worker concurrency benefits justify it |
+| Python standard-library `ftplib.FTP` | Plain FTP control/data connections, passive and active modes, common commands, MLSD where supported | Synchronous; blocking sockets must not run on the async API event loop; listings vary by server; configure finite timeouts and explicit encoding | Baseline FTP prototype |
+| Python standard-library `ftplib.FTP_TLS` | Explicit FTPS using AUTH TLS; TLS context can enforce certificate-chain and hostname validation; inherits FTP operations | Must call `prot_p()` after login to encrypt the data channel; use a secure default SSL context; test passive data-channel TLS and certificate failures; does not by itself establish support for implicit FTPS | Baseline explicit-FTPS prototype |
+| Paramiko | SSH client and SFTP subsystem; password and key authentication; file operations and transfer callbacks; known-host stores | Synchronous/blocking; run in bounded worker threads or a dedicated worker process, never block the async event loop; use a reject-by-default host-key policy and a deliberate first-use fingerprint confirmation flow | Baseline SFTP prototype |
+| AsyncSSH | Async SSH/SFTP APIs; asyncio integration; known-host validation; useful when many concurrent connections are required | Adds an async dependency and different API model; validate key formats, server compatibility, cancellation and performance before preferring it | Alternative SFTP prototype; compare if Paramiko worker integration is limiting |
 
-**Protocol/security conclusions:**
-- FTP and explicit FTPS are different security modes. FTPS must validate certificates and protect the data channel as well as the control channel; Python's `FTP_TLS` requires calling `prot_p()` to protect the data channel.
-- SFTP is an SSH subsystem, not FTP over TLS. Verify host keys and reject unknown/changed keys by default; never silently auto-trust.
-- FTP directory listings are not reliably uniform across servers. Prefer MLSD/MLST where supported and maintain a carefully tested fallback parser for LIST output.
-- Implement protocol adapters behind a common interface, but expose capability differences (resume, chmod, timestamps, atomic rename, symlinks, listing metadata) rather than pretending every protocol supports identical operations.
-- Do not claim broad compatibility based on library API documentation. Test at least two independent server implementations for each protocol where practical.
+##### Protocol-specific requirements
 
-**Provisional recommendation D:** prototype with stdlib `ftplib.FTP` / `FTP_TLS` and Paramiko first. Keep AsyncSSH as a serious comparison if the chosen worker model is asyncio-heavy. No final selection until interoperability tests pass.
+**FTP**
+- Support passive mode as the normal default because clients commonly operate behind NAT/firewalls; retain active mode only if the test matrix justifies it.
+- Prefer MLSD/MLST structured listings where supported. Provide a tested fallback for LIST output, and clearly mark metadata which could not be parsed rather than fabricating values.
+- Treat FTP as unencrypted and display a clear security warning before saving or using credentials over plain FTP.
+- Apply finite connect, control-channel and data-channel timeouts. Handle control/data channel failures independently and close both reliably.
+- Do not assume that rename, chmod, timestamps, UTF-8 filenames, symlinks or resume behave identically across servers.
+
+**Explicit FTPS**
+- The initial scope is **explicit FTPS** (FTP upgraded using AUTH TLS), not implicit FTPS. Implicit FTPS on port 990 is a separate mode and must not be silently inferred from a port number.
+- Construct the TLS context with certificate verification and hostname checking enabled; never use an unverified context as a normal fallback.
+- After login, call `prot_p()` so the data connection is protected as well as the control connection. Test this directly, including passive data connections.
+- Test valid, expired, self-signed, hostname-mismatched and untrusted certificates. A user-approved private CA/custom trust option may be considered, but must not disable verification globally.
+- Test servers which require or reject TLS session reuse on data connections; document compatibility behaviour without weakening TLS by default.
+
+**SFTP**
+- SFTP is the SSH File Transfer Protocol subsystem, not FTP over TLS.
+- Verify server host keys before sending credentials. Unknown keys require an explicit trust-confirmation flow showing a fingerprint; changed keys must stop the connection and trigger a warning. Do not use automatic trust-on-first-use without a user-visible confirmation, and never silently accept changed keys.
+- Test password and public-key authentication, encrypted/private-key formats, key passphrases, permissions, timestamps, symlinks, directory listing and large-file streaming.
+- Treat server-side rename/posix-rename, fsync, chmod and resume as optional capabilities, not universal guarantees.
+
+##### Interoperability test server set
+
+Use independent server implementations so the tests do not merely prove compatibility with one vendor's interpretation.
+
+| Protocol | First implementation | Independent implementation | Coverage purpose |
+|---|---|---|---|
+| FTP | vsftpd on Linux | FileZilla Server or ProFTPD | Passive mode, MLSD/LIST, UTF-8 names, permissions and REST behaviour |
+| Explicit FTPS | vsftpd with explicit TLS | FileZilla Server or ProFTPD with explicit TLS | AUTH TLS, certificate validation, PBSZ/PROT P, encrypted data channel, passive transfers and TLS session behaviour |
+| SFTP | OpenSSH `sshd` | Bitvise SSH Server on Windows, or another independently implemented SFTP server | Host-key trust/change, password/key auth, metadata, rename, resume and Windows interoperability |
+
+The server list is a proposed test fixture, not a claim that these tests have already been run. Record exact server product/version, OS, TLS/SSH configuration and enabled extensions with every result. If a second server implementation cannot be provisioned, record the limitation and keep the task open.
+
+##### Required protocol test matrix
+
+| Test ID | Test | Pass condition |
+|---|---|---|
+| PROTO-01 | Connect, authenticate and disconnect | Correct success/failure classification; no leaked session or worker |
+| PROTO-02 | Wrong password / denied account | Clear authentication error; no retry loop |
+| PROTO-03 | DNS failure, refused port and timeout | Bounded failure time and useful diagnostic |
+| PROTO-04 | Passive FTP data connection | Listing and binary transfer work behind a typical NAT/firewall setup |
+| PROTO-05 | Active FTP mode | Works when explicitly selected, or limitation is documented |
+| PROTO-06 | MLSD and LIST fallback | Accurate listing or explicit unsupported/unknown metadata |
+| PROTO-07 | Unicode, spaces and unusual filenames | Names round-trip without corruption or path confusion |
+| PROTO-08 | Binary and zero-byte upload/download | Byte-for-byte integrity verified |
+| PROTO-09 | Explicit FTPS certificate validation | Trusted matching certificate succeeds; invalid/untrusted/mismatched certificate fails closed |
+| PROTO-10 | FTPS protected data channel | Control and data channels both encrypted; server logs/config confirm protection |
+| PROTO-11 | SFTP unknown host key | Connection pauses for explicit fingerprint confirmation; no credentials sent before trust |
+| PROTO-12 | SFTP changed host key | Connection rejected with actionable security warning |
+| PROTO-13 | SFTP password and key authentication | Supported methods work; invalid credentials fail safely |
+| PROTO-14 | Metadata and filesystem operations | Supported attributes/operations accurate; unsupported operations reported honestly |
+| PROTO-15 | Large-file streaming | Bounded memory use; no whole-file buffering |
+| PROTO-16 | Network interruption | Worker stops/reports accurately and leaves recoverable state; no false completion |
+| PROTO-17 | Resume and restart | Resume only when capability and remote/source identity checks pass |
+| PROTO-18 | Concurrent sessions and transfers | No event-loop blocking, cross-session state leakage or unbounded resource growth |
+
+For each test, capture expected and actual result, logs with secrets redacted, server version/configuration, library version, OS, file size/checksum and whether the result is repeatable. Do not mark a test passed from a successful directory listing alone.
+
+##### Resume and feature capability rules
+
+- FTP REST is defined by RFC 959 as a restart marker followed by the relevant transfer command; actual server support and direction must still be tested. Test download (RETR) and upload (STOR) resume independently.
+- SFTP offset-based reads/writes do not prove the remote file is unchanged. Before resuming, compare available stable identity information (size, modification time and preferably checksum); otherwise restart or ask the user.
+- Maintain a per-connection capability record (for example: MLSD, UTF-8, REST download, REST upload, atomic rename, POSIX rename, chmod, symlink metadata and timestamp precision). Unknown means unsupported until proven, not assumed supported.
+- The UI and transfer engine must explain when resume is unavailable and offer a safe restart rather than silently appending.
+
+##### Provisional library decision
+
+1. Prototype FTP and explicit FTPS with Python `ftplib` / `FTP_TLS`, using verified TLS contexts and mandatory `prot_p()` for protected FTPS transfers.
+2. Prototype SFTP with Paramiko, using strict host-key verification and bounded worker execution.
+3. Run the same SFTP test cases against AsyncSSH if Paramiko's blocking model materially complicates concurrency or cancellation.
+4. Keep adapter interfaces independent of the chosen library so a later replacement does not require rewriting the PWA or transfer queue.
+5. Do not make a final library selection or claim broad server compatibility until PROTO-01–PROTO-18 have evidence across the independent server fixtures.
+
+**Current status:** Documentation comparison complete at a preliminary level; no interoperability tests have been executed. P1.18–P1.20 remain RESEARCHING, P1.21 is NOT STARTED, and P1.22 is NOT STARTED.
+
+**Sources:**
+- Python `ftplib` / `FTP_TLS` documentation (including explicit TLS and the requirement to call `prot_p()`): https://docs.python.org/3/library/ftplib.html
+- Python SSL security guidance: https://docs.python.org/3/library/ssl.html#security-considerations
+- Paramiko SSH client and host-key policies: https://docs.paramiko.org/en/stable/api/client.html
+- Paramiko SFTP API: https://docs.paramiko.org/en/stable/api/sftp.html
+- AsyncSSH documentation and client examples: https://asyncssh.readthedocs.io/en/latest/
+- RFC 959, FTP RESTART (REST): https://datatracker.ietf.org/doc/html/rfc959
 
 #### E. Transfer persistence and recovery findings (P1.23–P1.29)
 
@@ -926,11 +1006,11 @@ Transfer-IQ/
 | P1.15 | Startup/restart/health | RESEARCHING | systemd service and recovery requirements documented; test pending |
 | P1.16 | Persistent storage/backup/restore | RESEARCHING | Durable volumes and consistent SQLite backup required; test pending |
 | P1.17 | Remote authentication/network exposure | RESEARCHING | HTTPS, auth, firewall and outbound restrictions documented |
-| P1.18 | FTP library comparison | RESEARCHING | stdlib ftplib/FTP_TLS selected for prototype; server tests pending |
-| P1.19 | Explicit FTPS | RESEARCHING | TLS control and data channel requirements documented; certificate tests pending |
-| P1.20 | SFTP library comparison | RESEARCHING | Paramiko preferred prototype; AsyncSSH alternative; tests pending |
-| P1.21 | Multi-server compatibility | NOT STARTED | Select test servers and run interoperability matrix |
-| P1.22 | Protocol library decision | NOT STARTED | Final decision after interoperability evidence |
+| P1.18 | FTP library comparison | RESEARCHING | ftplib baseline documented; passive/active mode, MLSD/LIST, timeout and streaming matrix added; interoperability tests pending |
+| P1.19 | Explicit FTPS | RESEARCHING | AUTH TLS, verified certificates and mandatory prot_p() documented; invalid-certificate and protected-data-channel tests pending |
+| P1.20 | SFTP library comparison | RESEARCHING | Paramiko baseline and AsyncSSH comparison criteria documented; strict host-key and worker-isolation tests pending |
+| P1.21 | Multi-server compatibility | NOT STARTED | Proposed fixtures: vsftpd + FileZilla Server/ProFTPD; OpenSSH + Bitvise/independent SFTP server; PROTO-01–18 matrix added |
+| P1.22 | Protocol library decision | NOT STARTED | Final decision blocked on repeatable interoperability, security and performance evidence |
 | P1.23 | Transfer states/transitions | RESEARCHING | Provisional state machine documented; formal review pending |
 | P1.24 | Worker/concurrency model | RESEARCHING | Persistent workers and per-host/global limits recommended; load test pending |
 | P1.25 | Durable jobs/restart recovery | RESEARCHING | SQLite durable queue and reconciliation recommended; crash test pending |
