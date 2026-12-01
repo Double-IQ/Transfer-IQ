@@ -164,6 +164,65 @@ Research is a required project phase, not an informal activity. Record findings,
 
 **Exit criteria:** The proof of concept works on agreed target browsers, or a documented alternative architecture is approved. Do not build the complete frontend before this is resolved.
 
+### Preliminary findings — PWA-to-local-engine communication (2026-12-01)
+
+**Research status:** P1.7–P1.11 researched at documentation level; P1.12 browser proof of concept not yet tested. These findings are provisional until the test matrix is run on real target browsers.
+
+#### Finding 1 — Localhost can be a secure origin
+
+Modern browsers treat loopback origins such as `http://localhost` and `http://127.0.0.1` as potentially trustworthy secure contexts. This makes a local-origin PWA technically viable without requiring a publicly trusted certificate for loopback development/local access. Secure-context status does not, by itself, guarantee that every cross-origin request is permitted.
+
+#### Finding 2 — A public PWA reaching localhost is increasingly permission-gated
+
+Chrome's Local Network Access (LNA) controls require secure-context access and user permission when a public origin reaches loopback/local resources. Chrome's guidance says to request access after an explicit user action, handle denied permission, use ordinary CORS correctly, and not rely on the older Private Network Access preflight headers. LNA also applies to WebSockets. Edge is adopting the same general model. Firefox is introducing its own local-network/device-app permission controls; exact release and behaviour must be verified against the installed target version. Safari/WebKit does not currently provide a matching cross-browser LNA permission model, so behaviour must be tested directly rather than inferred from Chromium.
+
+#### Finding 3 — Same-origin local delivery is the strongest first candidate
+
+For **desktop local mode**, the leading candidate is for the installed local engine to serve both:
+- the PWA application shell and static assets; and
+- the engine's HTTP API and WebSocket endpoint,
+
+from one loopback origin, for example `http://127.0.0.1:<port>` or `http://localhost:<port>`.
+
+This avoids a public-site-to-localhost cross-origin boundary for the main local-mode workflow, and avoids needing broad CORS allowances. The engine must still authenticate sensitive actions, validate the Host/Origin headers, bind only to loopback in local mode, protect state-changing requests against CSRF, and reject unexpected origins. Localhost must not be treated as an authentication mechanism.
+
+For **remote mode**, the PWA and engine should communicate over HTTPS/WSS with normal authenticated API and WebSocket sessions. Remote mode must not attempt to access the user's localhost as a substitute for a local engine.
+
+A second, optional deployment arrangement—publicly hosted PWA connecting to a local companion engine—may be retained as a later experiment, but it introduces browser permission, origin, mixed-content, certificate and compatibility complexity. It should not be the default until the proof of concept demonstrates reliable behaviour.
+
+#### Provisional browser implications
+
+| Browser/platform | Preliminary implication | Evidence / test still required |
+|---|---|---|
+| Chrome desktop | Public PWA → localhost is subject to LNA permission; same-origin localhost delivery is the preferred local-mode test | Test fetch, WebSocket, permission denial/regrant, installed PWA |
+| Edge desktop | Similar Chromium LNA model; permission prompts expected for public → local/loopback | Test current stable Edge and installed PWA |
+| Firefox desktop | Local device/service permission controls are being introduced; exact localhost and WebSocket behaviour is version-sensitive | Test current stable Firefox; record version and permission prompts |
+| Safari macOS | Do not assume Chromium's LNA or mixed-content behaviour | Test same-origin localhost and public HTTPS → local HTTP/WSS separately |
+| Chrome Android | Public → local access may be permission-gated; local engine is not assumed to be installable/runnable on the phone | Test browser and installed PWA; determine practical local-engine availability |
+| Safari iOS/iPadOS | Treat as remote-engine client for initial architecture; local persistent engine availability is not assumed | Test remote HTTPS/WSS PWA and any feasible local-origin experiment |
+
+#### Proof-of-concept design
+
+Build a deliberately small test system, not the product:
+1. A local test engine binds only to loopback and serves a status page/API from one origin.
+2. The page calls a health endpoint and receives a unique engine instance ID.
+3. The page opens a same-origin WebSocket; the engine sends a heartbeat and accepts a harmless echo message.
+4. A test-only authenticated endpoint demonstrates pairing/session authentication. No FTP credentials or filesystem operations are included.
+5. A second test page served from a public HTTPS origin attempts the companion-engine connection, so permission and cross-origin behaviour can be compared separately.
+6. Test allowed, denied, revoked, engine-stopped, engine-restarted, IPv4 and IPv6 cases.
+7. Record browser version, OS, installation mode, permission result, HTTP result, WebSocket result and console/network errors.
+
+**Provisional recommendation:** Implement and test same-origin local delivery first. Keep public-PWA-to-local-engine as a compatibility experiment, not an architectural dependency. If same-origin local delivery fails on a target browser, record the exact failure before selecting a certificate, native wrapper or other fallback.
+
+**Security warning:** A loopback listener is reachable by other local processes and may be targeted by hostile websites. Require a one-time pairing secret or equivalent strong bootstrap, short-lived sessions, strict Origin/Host validation, CSRF protection for state-changing HTTP requests, rate limits, and no unauthenticated file/transfer operations. Bind to loopback only unless a separate, explicitly secured LAN-access feature is approved.
+
+**Sources:**
+- MDN, Secure contexts: https://developer.mozilla.org/en-US/docs/Web/Security/Defenses/Secure_Contexts
+- Chrome for Developers, Local Network Access: https://developer.chrome.com/docs/modern-web-guidance/guides/security/local-network-access
+- Chrome for Developers, Local Network Access rollout: https://developer.chrome.com/blog/local-network-access
+- Mozilla Support, local network/device permissions: https://support.mozilla.org/en-US/kb/control-personal-device-local-network-permissions-firefox
+- Apple Developer, Understanding local network privacy: https://developer.apple.com/documentation/technotes/tn3179-understanding-local-network-privacy
+
 ### Work package C — Remote engine deployment
 
 - **P1.13:** Compare VPS, home-server and Docker deployment.
@@ -620,7 +679,7 @@ Transfer-IQ/
 | Phase | Name | Status |
 |---|---|---|
 | 0 | Product research and requirements | NOT STARTED |
-| 1 | Technical research and feasibility | NOT STARTED |
+| 1 | Technical research and feasibility | RESEARCHING |
 | 2 | System architecture and API contracts | NOT STARTED |
 | 3 | UX and visual design | NOT STARTED |
 | 4 | Repository and development foundation | NOT STARTED |
@@ -633,6 +692,17 @@ Transfer-IQ/
 | 11 | Diagnostics and advanced functionality | NOT STARTED |
 | 12 | QA and security validation | NOT STARTED |
 | 13 | Deployment and release | NOT STARTED |
+
+## Current task status — Phase 1
+
+| Task | Work | Status | Evidence / next action |
+|---|---|---|---|
+| P1.7 | Secure-context requirements for localhost | RESEARCHING | Documentation reviewed; validate in browser PoC |
+| P1.8 | Origin controls, CORS and Local Network Access | RESEARCHING | Chrome/Edge and Firefox permission changes identified; validate browser versions |
+| P1.9 | Local HTTPS and certificate approaches | RESEARCHING | Same-origin loopback delivery is leading candidate; compare HTTPS only if required |
+| P1.10 | Engine discovery and first-time pairing | NOT STARTED | Design and test pairing after transport PoC |
+| P1.11 | Token/session and WebSocket protection | RESEARCHING | Security requirements drafted; implement in PoC |
+| P1.12 | Minimal browser proof of concept | NOT STARTED | Build same-origin HTTP/WebSocket test and cross-origin comparison |
 
 ## Research decision register
 
@@ -647,7 +717,7 @@ Transfer-IQ/
 | FastAPI | Candidate | TO VALIDATE |
 | Paramiko | Candidate | TO VALIDATE |
 | SQLite | Candidate | TO VALIDATE |
-| Local-engine communication | Research required | OPEN |
+| Local-engine communication | Same-origin local delivery is leading candidate; PoC pending | RESEARCHING |
 | Local filesystem strategy | Research required | OPEN |
 | Credential storage per platform | Research required | OPEN |
 | Transfer recovery semantics | Research required | OPEN |
