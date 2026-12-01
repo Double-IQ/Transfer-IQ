@@ -1434,13 +1434,13 @@ Transfer-IQ/
 ## Research decision register
 
 | Decision | Current position | Status |
-| Phase 1 architecture review | PWA + persistent engine, local/remote modes, engine-owned transfers and security boundaries | REVIEWED — gate not passed | Phase 2 design may proceed; implementation awaits execution evidence |
-| Local engine process identity | Per-user desktop process is the leading option; machine-wide service requires explicit roots and secret identity | OPEN | Validate Windows, macOS and Linux service models |
-| Protocol libraries | stdlib FTP/FTPS and Paramiko SFTP remain candidates only | OPEN | Select after independent-server interoperability tests |
-| Worker model | Bounded worker processes remain the leading proposal | OPEN | Validate crash recovery, cancellation and resource limits |
-| Database | Single-host SQLite remains the v1 candidate | PROVISIONAL | Validate migrations, contention, backup and restore |
-| Phase 1 gate | Not passed | BLOCKED ON TEST EVIDENCE | Close local/browser, protocol, worker, secrets, security and recovery tests |
 |---|---|---|
+| Phase 1 architecture review | PWA + persistent engine, local/remote modes, engine-owned transfers and security boundaries | REVIEWED — gate not passed |
+| Local engine process identity | Per-user desktop process is the leading option; machine-wide service requires explicit roots and secret identity | OPEN |
+| Protocol libraries | stdlib FTP/FTPS and Paramiko SFTP remain candidates only | OPEN |
+| Worker model | Bounded worker processes remain the leading proposal | OPEN |
+| Database | Single-host SQLite remains the v1 candidate | PROVISIONAL |
+| Phase 1 gate | Not passed | BLOCKED ON TEST EVIDENCE |
 | Cross-platform PWA | Approved | CONFIRMED |
 | Separate persistent engine | Approved | CONFIRMED |
 | Local and remote deployment | Required | CONFIRMED |
