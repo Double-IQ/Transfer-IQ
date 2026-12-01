@@ -626,6 +626,62 @@ Python `keyring` is a candidate abstraction, not a guarantee of secure or availa
 - Verify remote/container secret injection does not expose values in image layers, source control, process listings or logs.
 
 **Provisional credential decision:** use OS-native secure stores for interactive local desktop deployments where the engine identity can access them; use an explicitly configured headless secret provider or protected secret file for remote deployments. SQLite stores opaque references and non-secret metadata only. This is a design direction, not a validated cross-platform implementation.
+**Authentication, ownership and session model (P1.32 design proposal):**
+
+#### Identity and first-run ownership
+
+- Version 1.0 is single-owner per engine deployment. A local engine belongs to the OS user/service identity that installed and configured it; a remote engine has one explicitly provisioned owner account. This is not a team or multi-tenant product in v1.
+- Do not expose public self-registration. Remote first-run owner creation must be an out-of-band setup action (for example, a one-time local setup command or a short-lived setup secret available only to the host operator). Disable setup mode permanently after owner creation unless the operator deliberately re-enters a protected recovery procedure.
+- Local mode pairing is separate from remote account login. The engine generates a cryptographically random, single-use pairing code, displays it only through a trusted local setup channel, expires it quickly (proposed five minutes), rate-limits attempts and consumes it atomically on success. Pairing grants a browser session for that engine; it must not expose FTP/SFTP credentials or bypass later authorisation.
+- Remote pairing/first login must occur over HTTPS. Do not use a predictable default password, public setup endpoint without a secret, or a pairing code embedded in the PWA bundle.
+
+#### Password and session credentials
+
+- Store owner passwords using a dedicated password-hashing function such as Argon2id with a maintained implementation and deployment-appropriate cost parameters. If Argon2id cannot be deployed, evaluate scrypt as a fallback. Never use plain SHA-256, reversible encryption or a fast general-purpose hash for passwords. Parameters must be benchmarked on the minimum supported host and versioned so they can be upgraded.
+- Generate session and pairing secrets with the operating system cryptographic random source. Session identifiers must be high entropy (at least 256 random bits); store only a cryptographic hash of opaque bearer/session tokens in the database so a database-only disclosure does not immediately disclose live tokens.
+- Prefer same-origin cookie sessions for the browser PWA: HttpOnly, SameSite=Strict where the workflow permits (otherwise Lax with documented CSRF controls), narrow Path, and Secure on HTTPS. For loopback local mode, test browser Secure-cookie behaviour on the actual localhost/127.0.0.1 origin before fixing the cookie policy. Do not put bearer or refresh tokens in localStorage, IndexedDB, URLs or service-worker caches.
+- The browser should hold no long-lived credential in JavaScript. If an access token is needed for a non-cookie client, keep it in memory, use a short lifetime and require explicit re-authentication after expiry.
+- Proposed initial policy for validation: short-lived access session (15 minutes idle/absolute policy to be refined) plus a rotating refresh/session cookie with a bounded maximum lifetime (for example, 30 days). These are starting values, not final constants. Enforce idle and absolute expiry on the server, rotate refresh tokens on use, invalidate the previous token atomically, and detect reuse as a possible theft event that revokes the affected session family.
+- Support logout of the current session, revoke-all-sessions, password change (revoke other sessions), and operator recovery. Revocation must take effect on subsequent HTTP requests and WebSocket messages, not merely hide the UI.
+
+#### Request, API and WebSocket authorisation
+
+- Authenticate every non-public API route. Authorise every operation against the engine owner and resource owner; never rely on an unguessable job or connection ID as authorisation.
+- For cookie-authenticated state-changing HTTP requests, enforce CSRF protection using strict Origin/Host validation and a CSRF token or equivalent robust same-origin mechanism. Reject missing or unexpected Origin on browser mutation routes where Origin is expected. Validate Host independently to mitigate DNS rebinding.
+- Apply rate limits to pairing, login, password recovery, session refresh and sensitive connection-test endpoints. Use bounded backoff/temporary lockout without creating an easy permanent account-denial mechanism. Return generic login failures that do not reveal whether an account exists.
+- WebSocket handshake must authenticate the same owner session, validate exact allowed Origin and Host, and authorise each subscription to a job/connection. Re-check session revocation and ownership during the connection; close sockets promptly when the session expires or is revoked. Do not accept access tokens in query strings because URLs commonly enter logs and history.
+- WebSocket events contain only authorised, minimal operational metadata. Never send passwords, private keys, session tokens, secret references that enable resolution, or unredacted remote error payloads.
+- Enforce request size limits, schema validation, finite timeouts and safe error responses. Security-sensitive changes (pairing, password/session changes, trust-key changes, secret replacement, filesystem-root changes) should be auditable without recording secret values.
+
+#### Session persistence and database records
+
+- Persist session metadata: opaque session ID, owner ID, token hash, creation/last-seen/expiry timestamps, revocation timestamp/reason, refresh-family identifier and rotation/version metadata. Never persist the raw bearer token or cookie value.
+- Persist pairing challenges as one-way hashes with expiry, attempt count, creation channel and consumed timestamp. Do not log the raw pairing code.
+- Keep password hash and algorithm/parameter version on the owner record; never store the plaintext password.
+- Use database transactions for single-use pairing consumption, refresh rotation and revocation to prevent concurrent replay.
+- On engine restart, sessions may remain valid only if their server-side records and signing/secret material remain valid; otherwise require re-pair/re-login. The policy must be explicit and tested. Do not silently regenerate a key and accept stale tokens.
+- WebSocket connections are ephemeral and must reconnect with a valid session after engine restart. Re-subscription must repeat ownership checks.
+
+#### Recovery and operational controls
+
+- Provide a documented local operator recovery route for a locked-out owner that requires host-level access and creates a new setup challenge; it must revoke existing sessions and be recorded in audit logs.
+- Remote recovery must require host/operator access or a previously configured secure recovery mechanism. No unauthenticated public password-reset endpoint in v1.
+- Support session listing with device/browser label, creation and last-used time, and a revoke action. Treat labels and user-agent strings as untrusted display metadata.
+- Never trust client clock for expiry; evaluate expiry using engine time. Use monotonic time for in-process deadlines where appropriate and persisted UTC timestamps for durable records.
+- Do not expose whether a session token, pairing code or password was correct in detailed error responses. Keep diagnostic logs redacted.
+
+**Proposed acceptance tests (not yet run):**
+- Pairing code entropy, expiry, one-time consumption under concurrent requests, attempt throttling, restart behaviour and no code leakage in logs.
+- Remote owner bootstrap unavailable from the public network after setup; no default credentials or public registration.
+- Password hash verification, parameter upgrade, generic login failure and rate limiting.
+- Cookie flags, CSRF rejection, Origin/Host validation, DNS-rebinding-style Host tests and no tokens in browser storage/URLs.
+- Token rotation, concurrent refresh, replay/reuse detection, idle/absolute expiry, logout, revoke-all and password-change revocation.
+- API resource ownership checks for every connection, file operation, transfer job and history record.
+- WebSocket origin/session checks, unauthorised subscription rejection, revocation during a live socket and reconnect after engine restart.
+- Recovery procedure requires host/operator authority and invalidates prior sessions.
+- Verify no password, raw pairing code, token, cookie or secret material appears in database dumps, logs, errors, WebSocket payloads or diagnostic exports.
+
+**Provisional authentication decision:** single-owner engine deployment in v1; out-of-band owner provisioning for remote mode; short-lived one-time pairing for local mode; opaque high-entropy server-side sessions with hashed token storage and rotation; browser cookie-based same-origin sessions with CSRF and strict Origin/Host validation. Exact expiry values and cookie behaviour remain subject to browser and deployment tests. No production authentication implementation exists yet.
 **Threat model and required controls:**
 - SSRF: restrict protocols, ports and destination networks; resolve DNS and validate resulting IP addresses at connection time; defend against DNS rebinding and redirects/alternate address paths; block loopback, link-local, private and metadata-service ranges for remote engine outbound connections unless explicitly required and safely configured.
 - Filesystem: define allowed roots; canonicalise paths; prevent traversal and symlink escapes; enforce access checks on every operation; avoid trusting frontend path validation.
@@ -1159,7 +1215,7 @@ Transfer-IQ/
 | P1.29 | Conflict handling | RESEARCHING | Ask/overwrite/skip/rename policies retained; race/atomicity design pending |
 | P1.30 | Platform secret stores | RESEARCHING | Platform-by-platform backend strategy, identity constraints and fail-closed behaviour documented; provider availability/package tests pending |
 | P1.31 | SQLite metadata/secret references | RESEARCHING | Opaque owner/connection-scoped references, lifecycle, replacement/deletion, restore and orphan-cleanup rules documented; implementation/schema tests pending |
-| P1.32 | Authentication/session/revocation | RESEARCHING | Security requirements documented; detailed design pending |
+| P1.32 | Authentication/session/revocation | RESEARCHING | Single-owner model, local pairing, remote owner bootstrap, password hashing, opaque rotating sessions, CSRF, Origin/Host and WebSocket authorisation designed; implementation and attack tests pending |
 | P1.33 | Threat model | RESEARCHING | SSRF, path traversal, DNS rebinding, localhost and log leakage identified |
 | P1.34 | Destination/filesystem boundaries | RESEARCHING | Explicit roots and outbound restrictions recommended |
 | P1.35 | Database migration/backup/retention | RESEARCHING | SQLite WAL limits and backup requirements documented; implementation tests pending |
