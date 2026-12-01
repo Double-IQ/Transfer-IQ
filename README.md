@@ -811,6 +811,114 @@ The documentation supports the following working direction, subject to proof and
 7. SQLite durable job database; secrets stored outside SQLite.
 8. Protocol-aware resume only after identity validation and interoperability tests.
 
+#### Phase 1 architecture decision review (2026-12-02)
+
+**Purpose:** Consolidate the research into a coherent implementation direction, distinguish decisions that are settled at product level from technology choices that remain provisional, and identify the evidence required before the Phase 1 gate can close.
+
+**Review outcome:** The product architecture is coherent enough to begin Phase 2 detailed design and API-contract work. It is not yet cleared for full implementation or release-critical technology commitments. Phase 1 remains open because the local-engine, browser, protocol, persistence, credential and recovery proposals have not been validated through execution.
+
+##### A. Architecture decisions and confidence
+
+| Area | Working decision | Confidence / gate status | Evidence still required |
+|---|---|---|---|
+| Product shape | Cross-platform PWA frontend plus a separate persistent TransferIQ Engine | **Confirmed product direction** | Validate platform-specific capabilities; no native-only or website-only redesign is intended. |
+| Transfer ownership | Engine owns sockets, file handles, queue, retries, durable state and background execution; browser is a control/monitoring client | **Confirmed architectural principle** | Demonstrate browser disconnect/reconnect and engine restart without losing job integrity. |
+| Deployment modes | Local engine for desktop filesystem access; remote engine for always-on transfers and mobile access | **Confirmed product requirement** | Prove local installation/startup and remote deployment lifecycle on representative hosts. |
+| Local PWA/API delivery | Prefer engine-served same-origin PWA, API and WebSocket on loopback | **Leading design; not validated** | Run PoC on current Chrome/Edge, Firefox and Safari where applicable; test Host/Origin, cookies, WebSocket and localhost secure-context behaviour. |
+| Remote access | HTTPS/WSS through a reverse proxy to a private engine listener | **Leading design; not deployed** | Complete a clean-host deployment, certificate renewal, firewall, restart, health and external security smoke test. |
+| Engine language/runtime | Python | **Provisional** | Validate packaging, upgrades, process supervision, performance and support on Windows, macOS and Linux. |
+| API framework | FastAPI | **Provisional** | Validate authentication middleware, WebSocket lifecycle, blocking adapter isolation and shutdown behaviour. |
+| FTP / explicit FTPS | Python standard-library `ftplib` / `FTP_TLS` prototype | **Candidate only** | Run compatibility matrix against independent servers; verify TLS certificate failures, `PROT P`, passive data endpoint handling, timeouts and streaming. |
+| SFTP | Paramiko prototype; AsyncSSH remains an alternative | **Candidate only** | Compare maintainability, host-key behaviour, async integration, cancellation, throughput and interoperability against independent servers. |
+| Worker execution | Bounded worker processes, each owning its protocol connection and file handles | **Design proposal** | Prototype cancellation, crash recovery, throughput, resource bounds and SQLite coordination before fixing process model/limits. |
+| Durable state | SQLite on one host, versioned schema, transactional state transitions and reconciliation after restart | **Leading v1 choice** | Implement migration/backup/recovery PoC; validate write contention, WAL behaviour and crash recovery. Never share the SQLite WAL database over a network filesystem. |
+| Credentials | OS-native secure stores for interactive local use; explicit protected provider/file strategy for headless remote use; SQLite stores opaque references only | **Design proposal** | Test provider availability and service identity on each OS; test backup/restore, locked stores and secret leakage. |
+| Authentication | Single-owner engine in v1; local one-time pairing; remote out-of-band owner setup; hashed, rotating server-side sessions | **Design proposal** | Implement and attack-test pairing, password hashing, cookies, CSRF, Origin/Host, revocation and WebSocket authorisation. |
+| Network/filesystem boundaries | Engine-enforced destination policy and explicitly authorised filesystem roots | **Security requirement; implementation open** | Test IPv4/IPv6, DNS rebinding, FTP data endpoints, path traversal, symlinks and platform-specific path rules. |
+| Client/platform scope | Same PWA experience with documented capability differences; mobile is remote-engine-first with user-mediated local file transfer | **Confirmed product direction** | Complete actual device/browser matrix and verify picker/download limitations. |
+
+##### B. Coherent reference architecture
+
+```text
+Desktop browser / installed PWA          Mobile browser / installed PWA
+             |                                      |
+             | same-origin loopback                | HTTPS + WSS
+             v                                      v
+       Local TransferIQ Engine              Remote TransferIQ Engine
+             |                                      |
+             +---------- Authenticated API ---------+
+                              |
+                    Connection / File API
+                              |
+                    Durable Job Scheduler
+                              |
+                    Bounded Worker Pool
+                       /           \
+                FTP / FTPS         SFTP
+                       \           /
+                      Remote servers
+
+Engine-owned services: authentication/session, policy enforcement, filesystem roots,
+credential provider, SQLite job/history store, event publisher and diagnostics.
+```
+
+- The same PWA codebase is used in both modes. The engine deployment determines which filesystem is local to the engine and which connections are available.
+- Desktop local mode accesses only roots granted to the local engine. Remote mode accesses only roots configured on the remote host; it does not gain access to the phone or laptop filesystem merely because the PWA is open there.
+- Transfers are scheduled and executed by bounded engine workers. API requests validate and persist commands; they do not perform long-running protocol I/O.
+- The database stores job state, metadata, session hashes and opaque secret references. Credential material remains in the selected secret provider.
+- The engine enforces authentication, resource ownership, destination policy and filesystem boundaries for every operation; the PWA is never the security boundary.
+
+##### C. Important unresolved decisions and risks
+
+| Priority | Open question / risk | Required resolution |
+|---|---|---|
+| **Gate blocker** | Can the same-origin local engine serve the PWA and maintain secure API/WebSocket sessions consistently across target browsers? | Execute the local PoC and record exact browser/OS versions, permissions, cookie behaviour, reconnect and failure cases. |
+| **Gate blocker** | How should the local engine run under each desktop OS without confusing user permissions and service identity? | Decide per-user startup model and filesystem authority. Windows interactive-user versus Windows Service identity is a major distinction; evaluate equivalent macOS LaunchAgent/daemon and Linux user/system service options. |
+| **Gate blocker** | Do the FTP, FTPS and SFTP candidates work against independent server implementations? | Run protocol harness and full test matrix; compare Paramiko with AsyncSSH if evidence warrants it. |
+| **Gate blocker** | Can worker processes pause, cancel, resume and recover safely through crashes and finalisation? | Build a focused worker/state prototype and inject process termination at transfer and rename boundaries. |
+| **Gate blocker** | Are secure credential providers available to the actual engine identity on all target desktop and remote profiles? | Run provider probes under packaged and service contexts; document supported deployment profiles and fail-closed behaviour. |
+| **Gate blocker** | Can SQLite migration, backup, restore and secret-store reconciliation preserve job integrity? | Implement a small schema/backup/restore spike and test WAL, interrupted migration, missing secrets and ambiguous transfers. |
+| **High** | What exact browsers and minimum OS versions are supported for v1? | Establish a realistic support matrix from current stable releases and representative devices; explicitly classify full, limited and unsupported capabilities. |
+| **High** | Which private destination ranges are permitted in local mode and remote mode? | Finalise secure defaults and operator exception model; test FTP data-channel endpoint behaviour. |
+| **High** | Which session lifetime, cookie and local-loopback security policy works across browsers? | Validate cookie Secure/SameSite behaviour and choose concrete idle/absolute expiry after usability and threat testing. |
+| **High** | What are the initial worker/concurrency, file-size, listing and disk-space limits? | Measure on minimum supported hardware; choose conservative defaults and expose safe limits where appropriate. |
+| **Later** | Is PostgreSQL or multi-engine coordination needed? | Keep out of v1 unless measured single-host SQLite constraints or a concrete multi-engine requirement justify it. |
+| **Later** | Are native wrappers, team accounts, WebDAV or cloud providers required? | Keep outside v1; revisit only after core transfer reliability and security are proven. |
+
+##### D. Platform-specific local-engine identity decision to investigate
+
+The local engine needs filesystem permissions that match the user's expectations. A background service running as a different OS identity may not see the interactive user's files or desktop credential store. The initial implementation should therefore evaluate a **per-user engine process** as the default desktop mode, launched at user login and supervised by the OS. A machine-wide service can be a later, explicitly configured option with dedicated roots and a dedicated credential namespace. This is a recommendation to test, not a final cross-platform decision.
+
+- Windows: compare per-user startup/background process with Windows Service; test Credential Manager identity and access to user-selected roots.
+- macOS: compare per-user LaunchAgent with system LaunchDaemon; test Keychain access and permissions.
+- Linux: compare systemd user service with system service; test session Secret Service availability and root ownership.
+- If the OS session ends, local transfers may stop unless a separately configured service profile is used. The product must communicate this distinction rather than imply every local deployment is always-on.
+
+##### E. Phase 1 exit gate — evidence required
+
+Phase 1 may close only when the following evidence is recorded in the repository. A design document or committed but unexecuted PoC is not a passing test.
+
+1. **Local engine:** run the committed PoC; demonstrate pairing, authenticated HTTP and WebSocket communication, browser close/reopen and origin/host rejection on the chosen supported browsers.
+2. **Desktop filesystem:** demonstrate root selection, browse/read/write boundaries and safe path handling under the actual local-engine OS identity.
+3. **Remote deployment:** install on a clean Linux host; verify HTTPS/WSS, firewall exposure, service restart, persistent storage, backup and restore.
+4. **Protocol interoperability:** run FTP, explicit FTPS and SFTP tests against at least two independent server implementations per protocol where practical; record server versions and test outcomes.
+5. **Transfer reliability:** demonstrate large-file streaming, integrity verification, pause/cancel, supported resume, browser disconnect, engine restart and worker-kill recovery.
+6. **Security:** execute authentication/session, SSRF/destination, filesystem traversal/symlink, SSH host-key, TLS validation, WebSocket and secret-leakage tests.
+7. **Database and secrets:** demonstrate schema migration, consistent backup/restore, missing-secret recovery and transfer reconciliation.
+8. **Platform matrix:** publish tested OS/browser/device combinations and clearly mark limitations; do not claim platform support from theoretical browser compatibility alone.
+9. **Decision record:** update each provisional technology choice with evidence, accepted limitations and a named reason for selection or rejection.
+
+##### F. Recommended execution order
+
+1. Run the local-engine PoC and settle the desktop process/identity model first; it affects filesystem permissions, credentials, pairing and local PWA delivery.
+2. In parallel, execute the protocol harness against controlled FTP, FTPS and SFTP servers; choose libraries from measured interoperability and security results.
+3. Build a minimal engine persistence/worker spike to validate durable jobs, cancellation, process supervision and crash reconciliation.
+4. Validate credential providers and authentication/session behaviour under real browser and OS identities.
+5. Complete the clean-host remote deployment and SQLite/secret backup-restore exercise.
+6. Record evidence, update the decision register, and hold a formal Phase 1 gate review before full implementation.
+
+**Phase 1 gate decision: NOT PASSED.** The architecture is sufficiently coherent to start Phase 2 design work, but all gate-blocking execution evidence above remains outstanding. Phase 2 design may proceed in parallel; full application implementation should wait until the Phase 1 gate is explicitly passed.
+
 **Phase 1 is not complete.** A minimal same-origin local-engine PoC source has been committed under `research/local-engine-poc/`, but it has not yet been executed or browser-tested. Outstanding gates include real browser/platform checks, local filesystem PoC, remote deployment smoke test, protocol interoperability tests, transfer crash/recovery tests, and a reviewed security design.
 
 ### Work package C — Remote engine deployment
@@ -1323,6 +1431,12 @@ Transfer-IQ/
 | P1.34 | Destination/filesystem boundaries | RESEARCHING | Engine-enforced outbound address policy, operator CIDR exceptions, root-scoped filesystem authority and symlink-race protections specified; implementation tests pending |
 | P1.35 | Database migration/backup/retention | RESEARCHING | Versioned migrations, SQLite-consistent backups, separate secret-store recovery, job reconciliation and provisional retention/RPO/RTO defined; restore tests pending |
 
+| Phase 1 architecture review | PWA + persistent engine, local/remote modes, engine-owned transfers and security boundaries | REVIEWED — gate not passed | Phase 2 design may proceed; implementation awaits execution evidence |
+| Local engine process identity | Per-user desktop process is the leading option; machine-wide service requires explicit roots and secret identity | OPEN | Validate Windows, macOS and Linux service models |
+| Protocol libraries | stdlib FTP/FTPS and Paramiko SFTP remain candidates only | OPEN | Select after independent-server interoperability tests |
+| Worker model | Bounded worker processes remain the leading proposal | OPEN | Validate crash recovery, cancellation and resource limits |
+| Database | Single-host SQLite remains the v1 candidate | PROVISIONAL | Validate migrations, contention, backup and restore |
+| Phase 1 gate | Not passed | BLOCKED ON TEST EVIDENCE | Close local/browser, protocol, worker, secrets, security and recovery tests |
 ## Research decision register
 
 | Decision | Current position | Status |
