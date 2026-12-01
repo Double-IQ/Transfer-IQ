@@ -455,6 +455,17 @@ For each test, capture expected and actual result, logs with secrets redacted, s
 - AsyncSSH documentation and client examples: https://asyncssh.readthedocs.io/en/latest/
 - RFC 959, FTP RESTART (REST): https://datatracker.ietf.org/doc/html/rfc959
 
+##### Protocol test harness source record
+
+- **Source added:** `research/protocol-poc/protocol_test.py`, `requirements.txt`, and `README.md`.
+- **Default behaviour:** read-only connection/authentication and directory-listing smoke test.
+- **Opt-in write test:** `--write-tests` creates a uniquely named temporary binary file in the explicitly configured test directory, downloads it, verifies SHA-256, and attempts cleanup.
+- **FTP/FTPS:** standard-library `ftplib`; explicit FTPS uses a default certificate-verifying SSL context and `PROT P`.
+- **SFTP:** Paramiko; requires a supplied known-hosts file and rejects unknown host keys.
+- **Credentials:** environment variables; no secrets are embedded in source or command-line arguments.
+- **Current result:** source committed; static review only. The harness has NOT been executed, syntax-checked or tested against a live server. No protocol test is marked passed.
+- **Next action:** run read-only tests first against controlled test servers, then opt into write round-trips only in a dedicated test directory. Capture server product/version and redacted output.
+
 #### E. Transfer persistence and recovery findings (P1.23–P1.29)
 
 **Core design:** persist each transfer job and its state transitions before/after externally visible operations. Workers execute jobs; the database is the authoritative record. Browser disconnects must not cancel a job.
@@ -1006,10 +1017,10 @@ Transfer-IQ/
 | P1.15 | Startup/restart/health | RESEARCHING | systemd service and recovery requirements documented; test pending |
 | P1.16 | Persistent storage/backup/restore | RESEARCHING | Durable volumes and consistent SQLite backup required; test pending |
 | P1.17 | Remote authentication/network exposure | RESEARCHING | HTTPS, auth, firewall and outbound restrictions documented |
-| P1.18 | FTP library comparison | RESEARCHING | ftplib baseline documented; passive/active mode, MLSD/LIST, timeout and streaming matrix added; interoperability tests pending |
-| P1.19 | Explicit FTPS | RESEARCHING | AUTH TLS, verified certificates and mandatory prot_p() documented; invalid-certificate and protected-data-channel tests pending |
-| P1.20 | SFTP library comparison | RESEARCHING | Paramiko baseline and AsyncSSH comparison criteria documented; strict host-key and worker-isolation tests pending |
-| P1.21 | Multi-server compatibility | NOT STARTED | Proposed fixtures: vsftpd + FileZilla Server/ProFTPD; OpenSSH + Bitvise/independent SFTP server; PROTO-01–18 matrix added |
+| P1.18 | FTP library comparison | IN PROGRESS | Read-only/write-opt-in protocol harness committed; execute against controlled FTP servers and complete protocol matrix |
+| P1.19 | Explicit FTPS | IN PROGRESS | Harness uses verified TLS context and PROT P; run valid/invalid certificate and data-channel tests |
+| P1.20 | SFTP library comparison | IN PROGRESS | Paramiko harness requires known_hosts and rejects unknown keys; run host-key/auth/transfer tests and compare AsyncSSH if needed |
+| P1.21 | Multi-server compatibility | NOT STARTED | Harness available; provision independent server fixtures and run PROTO-01–18 matrix |
 | P1.22 | Protocol library decision | NOT STARTED | Final decision blocked on repeatable interoperability, security and performance evidence |
 | P1.23 | Transfer states/transitions | RESEARCHING | Provisional state machine documented; formal review pending |
 | P1.24 | Worker/concurrency model | RESEARCHING | Persistent workers and per-host/global limits recommended; load test pending |
