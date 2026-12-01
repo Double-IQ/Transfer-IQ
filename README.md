@@ -223,6 +223,135 @@ Build a deliberately small test system, not the product:
 - Mozilla Support, local network/device permissions: https://support.mozilla.org/en-US/kb/control-personal-device-local-network-permissions-firefox
 - Apple Developer, Understanding local network privacy: https://developer.apple.com/documentation/technotes/tn3179-understanding-local-network-privacy
 
+### Phase 1 consolidated research findings — 2026-12-01
+
+**Overall status: RESEARCHING.** Documentation research has advanced across all six work packages. No browser proof of concept, live protocol interoperability tests, deployment test or security test has yet been run. Findings below are provisional design recommendations, not proof of implementation.
+
+#### A. Browser and PWA capability findings (P1.1–P1.6)
+
+1. **PWA installation is not equivalent to native filesystem or background-service access.** Installability, file pickers, persistent storage and background execution are separate capabilities. The product must feature-detect capabilities at runtime and present a clear supported/limited mode rather than assuming all installed PWAs behave alike.
+2. **Service workers are event-driven and browser-controlled.** They can be stopped and restarted; long-running work is not guaranteed to remain alive. Background Sync is not a general-purpose large-transfer worker, and Background Fetch has limited browser availability. Therefore, transfer execution must remain in the separate engine, not in a page, service worker or browser download task.
+3. **File System Access API is not a cross-browser baseline.** The modern `showOpenFilePicker()`, `showSaveFilePicker()` and directory picker APIs are useful progressive enhancements on Chromium desktop, but they are not supported consistently across Firefox and Safari. Permission may also need to be requested again after it is no longer granted.
+4. **Baseline fallback:** use standard HTML file input and browser download/save behaviour for broad compatibility. These provide user-mediated access, not arbitrary filesystem browsing. For full desktop local filesystem browsing, the local engine should perform filesystem operations. For remote-engine mode, the remote engine can only browse files available to that remote host; it cannot automatically browse the phone/laptop filesystem.
+5. **Mobile reality:** treat iOS/iPadOS and Android as remote-engine-first clients for the initial architecture. Support user-selected upload files and browser-managed downloads, but do not promise a desktop-style local filesystem pane or a persistent local engine on mobile.
+6. **Offline shell:** cache only application assets and non-sensitive static resources. Do not cache credentials, directory listings or transfer payloads by default. Reconnection must restore authoritative state from the engine.
+
+##### Preliminary platform capability matrix
+
+| Platform/browser family | PWA install / shell | User-selected files | Rich directory / save handles | Long-running transfers after browser closes |
+|---|---|---|---|---|
+| Chrome desktop (Windows/Linux/macOS) | Supported; verify install flow per OS | Standard picker and File System Access APIs | Strongest current support; permission and persistence must be tested | Not guaranteed by PWA; engine required |
+| Edge desktop (Windows/Linux/macOS) | Supported; verify install flow per OS | Standard picker and File System Access APIs | Strong Chromium support; test enterprise policies | Not guaranteed by PWA; engine required |
+| Firefox desktop | PWA-like install experience varies by OS/version | Standard file input/download fallback | Do not depend on showOpenFilePicker/showSaveFilePicker | Not guaranteed; engine required |
+| Safari macOS | Add-to-Dock/web-app behaviour is OS-version dependent | Standard file input/download fallback | Do not depend on Chromium File System Access APIs | Not guaranteed; engine required |
+| Chrome Android | Installable PWA | Browser/OS-mediated file selection | Feature availability differs from desktop; test actual device | Not guaranteed; remote engine recommended |
+| Safari iOS/iPadOS | Add to Home Screen | Files app/browser-mediated selection | No desktop-style general filesystem access | Not guaranteed; remote engine recommended |
+| Other mobile browsers | Varies | Standard picker fallback where available | Feature-detect only | Not guaranteed; remote engine recommended |
+
+**Architecture recommendation A:** The engine is the authoritative file-access and transfer layer for desktop local mode and remote mode. The PWA uses user-mediated file picker APIs only as an optional capability for direct browser uploads/downloads or mobile workflows. Do not make rich File System Access API support a release prerequisite.
+
+#### B. Local PWA-to-engine communication (P1.7–P1.12)
+
+See the preliminary findings and proof-of-concept design recorded earlier in this README. Current recommendation remains:
+- Desktop local mode: engine serves the PWA shell, API and WebSocket from one loopback origin.
+- Remote mode: PWA communicates with the remote engine over HTTPS/WSS.
+- Public PWA → localhost companion mode: optional experiment, not the default architecture.
+- Localhost is not an authentication boundary; require pairing, short-lived sessions, strict origin/host checks, CSRF protection and loopback-only binding.
+
+**Outstanding:** P1.12 must be implemented and tested on Chrome, Edge, Firefox and Safari desktop, with mobile remote-mode checks. Do not mark this package complete from documentation alone.
+
+#### C. Remote engine deployment findings (P1.13–P1.17)
+
+**Candidate deployment model:** a persistent Python service on Linux, managed by systemd for a straightforward host installation. Docker may be offered as an optional deployment package, not a mandatory dependency.
+
+- Put a reverse proxy (for example, Caddy or Nginx) in front of the remote engine for public HTTPS/WSS, certificate renewal, request-size limits and connection handling.
+- Keep the application server bound to a private interface or loopback behind the proxy. Do not expose its raw development server directly to the internet.
+- Configure trusted forwarded headers only from the known proxy; never trust arbitrary client-supplied forwarding headers.
+- Run the service as a dedicated unprivileged OS account with a restricted data directory and explicit filesystem roots.
+- Persist the SQLite database, transfer staging files, logs and configuration on durable storage. Keep secrets in a protected secret store or encrypted deployment secret mechanism, not in the container image or source repository.
+- Configure service restart, graceful shutdown, health checks, disk-space monitoring, backup and restore. A restart must reconcile interrupted jobs rather than silently marking them complete.
+- Restrict inbound firewall access to HTTPS (and SSH administration as separately configured). Restrict outbound destinations and ports to mitigate SSRF and abuse.
+- For Docker, use a non-root user, read-only image filesystem where practical, explicit volumes, dropped capabilities, resource limits and a documented upgrade/backup process.
+
+**Provisional recommendation C:** support a native Linux service installation as the primary remote deployment path; provide Docker as an optional convenience after the service lifecycle and storage design are proven. Keep the engine portable enough for local Windows/macOS packaging research, but do not let that complicate the first Linux proof.
+
+#### D. FTP / FTPS / SFTP library evaluation (P1.18–P1.22)
+
+| Candidate | Strengths | Risks / validation | Provisional position |
+|---|---|---|---|
+| Python standard-library `ftplib` / `FTP_TLS` | No extra dependency; explicit FTPS support; `prot_p()` enables TLS-protected data channel | Synchronous API; implement timeouts, cancellation strategy, passive-mode handling and strict certificate validation; test server quirks | Preferred FTP/explicit-FTPS baseline candidate |
+| Paramiko | Mature SSH/SFTP library; host-key stores and verification; familiar API; transfer callbacks and streaming helpers | Synchronous/blocking; must isolate blocking operations from async API event loop; carefully configure reject-unknown-host-key policy | Preferred SFTP baseline candidate for simpler first implementation |
+| AsyncSSH | Native asyncio SSH/SFTP; async client operations and recursive file transfer support | Additional async library/API learning; verify host-key policy, supported key formats and compatibility with target servers | Strong alternative if prototype shows Paramiko integration is awkward or worker concurrency benefits justify it |
+
+**Protocol/security conclusions:**
+- FTP and explicit FTPS are different security modes. FTPS must validate certificates and protect the data channel as well as the control channel; Python's `FTP_TLS` requires calling `prot_p()` to protect the data channel.
+- SFTP is an SSH subsystem, not FTP over TLS. Verify host keys and reject unknown/changed keys by default; never silently auto-trust.
+- FTP directory listings are not reliably uniform across servers. Prefer MLSD/MLST where supported and maintain a carefully tested fallback parser for LIST output.
+- Implement protocol adapters behind a common interface, but expose capability differences (resume, chmod, timestamps, atomic rename, symlinks, listing metadata) rather than pretending every protocol supports identical operations.
+- Do not claim broad compatibility based on library API documentation. Test at least two independent server implementations for each protocol where practical.
+
+**Provisional recommendation D:** prototype with stdlib `ftplib.FTP` / `FTP_TLS` and Paramiko first. Keep AsyncSSH as a serious comparison if the chosen worker model is asyncio-heavy. No final selection until interoperability tests pass.
+
+#### E. Transfer persistence and recovery findings (P1.23–P1.29)
+
+**Core design:** persist each transfer job and its state transitions before/after externally visible operations. Workers execute jobs; the database is the authoritative record. Browser disconnects must not cancel a job.
+
+Recommended initial state model:
+- `QUEUED` → `VALIDATING` → `CONNECTING` → `TRANSFERRING` → `VERIFYING` → `FINALISING` → `COMPLETED`.
+- Recoverable failure can move to `RETRY_WAIT`; explicit user pause to `PAUSED`; user cancellation to `CANCEL_REQUESTED` then `CANCELLED`.
+- Permanent or ambiguous failure becomes `FAILED` or `NEEDS_ATTENTION`.
+- State transitions must be validated centrally; terminal states cannot be silently reopened.
+
+**Recovery rules:**
+- Persist source/destination identity, protocol, remote path, local staging path, expected size when known, bytes confirmed, timestamps, retry count, and a redacted error code/message.
+- Use unique temporary/partial destination names. Do not expose a partial file under its final name unless the user explicitly chooses that policy.
+- On restart, reconcile the actual local partial file and remote file metadata with the last persisted checkpoint. Never trust the stored byte count alone.
+- Resume only when the protocol/server and transfer direction support a safe offset operation and source identity can be revalidated. Otherwise restart from zero or ask the user.
+- FTP REST provides restart markers, but server behaviour and transfer mode matter; verify REST support for both RETR and STOR with each server. Do not assume every FTP server implements restart correctly.
+- SFTP can reopen/seek/write at offsets, but this is not by itself a universal guarantee that the remote file is unchanged or safe to append. Verify remote size/mtime and, where possible, checksum or stable identity before resuming.
+- For downloads, compare the remote source identity and size/mtime before appending. For uploads, compare the remote partial file and local source identity before continuing.
+- Finalise by verifying size and, where feasible, a cryptographic checksum, then atomically rename the temporary file to its final name when the server/filesystem supports it.
+- Use bounded exponential backoff with jitter for transient network errors; do not retry authentication, permission, host-key or certificate failures indefinitely.
+- Provide per-host and global concurrency limits. A transfer cancellation request must be cooperative and safe at chunk boundaries.
+
+**Provisional recommendation E:** SQLite-backed durable queue with a single authoritative job state machine, worker leases/heartbeats, restart reconciliation, temporary-file staging and protocol-specific resume capability flags. Do not promise universal resume.
+
+#### F. Security and storage findings (P1.30–P1.35)
+
+**Credential storage:**
+- Desktop local mode: use OS credential stores where available (macOS Keychain, Windows Credential Locker, Linux Secret Service/KWallet). Python `keyring` supports these backends, but Linux availability depends on desktop/session services and packaging.
+- Headless remote mode: do not assume a desktop keyring exists. Use a dedicated owner-only secret file protected by OS permissions and/or a deployment secret manager; document backup and recovery. Consider an encrypted application vault only if a secure key-unlock lifecycle is designed.
+- SQLite stores non-secret connection metadata and opaque secret references only. Never store server passwords or private-key passphrases as plaintext fields.
+- Never return secrets to the PWA after saving; allow replacement/removal without revealing the stored value.
+
+**Threat model and required controls:**
+- SSRF: restrict protocols, ports and destination networks; resolve DNS and validate resulting IP addresses at connection time; defend against DNS rebinding and redirects/alternate address paths; block loopback, link-local, private and metadata-service ranges for remote engine outbound connections unless explicitly required and safely configured.
+- Filesystem: define allowed roots; canonicalise paths; prevent traversal and symlink escapes; enforce access checks on every operation; avoid trusting frontend path validation.
+- Local engine: bind to loopback only; require explicit pairing; use short-lived, revocable sessions; strict Origin/Host validation; CSRF protection; rate limits; no unauthenticated file or transfer actions. Consider DNS-rebinding attacks and malicious websites targeting localhost.
+- Remote API: TLS, secure password hashing if passwords are used, session expiry/revocation, per-resource authorisation, request limits, audit-safe logs and rate limiting.
+- SSH: verify host keys and alert on changed keys; no `AutoAddPolicy`-style silent trust.
+- TLS: certificate and hostname validation must remain enabled; do not offer a “disable verification” normal workflow.
+- Logs: redact credentials, private keys, tokens, connection strings and sensitive file contents. Sanitize remote filenames and protocol error text.
+- Database: migrations, restrictive file permissions, tested backups/restores, retention policy and protection against copying live SQLite files without a consistent backup method.
+
+**Database recommendation:** SQLite is suitable for a single-engine, single-host deployment at initial scale. WAL can improve reader/writer concurrency, but WAL requires processes to be on the same host and is not suitable for a database shared over a network filesystem. Use transactions, a single-writer discipline where appropriate, busy timeouts and tested backup API/consistent snapshots. Revisit PostgreSQL only if multi-engine shared state or demonstrated concurrency requirements justify it.
+
+**Provisional recommendation F:** use OS keyring for interactive desktop local mode where reliably available; use a separately secured secret mechanism for headless remote mode. Keep SQLite metadata-only. Threat-model and test SSRF, path traversal, DNS rebinding, local-origin attacks, credential leakage and recovery before release.
+
+#### Phase 1 provisional architecture direction
+
+The documentation supports the following working direction, subject to proof and tests:
+1. PWA frontend with progressive enhancement and conventional file-picker fallbacks.
+2. Separate persistent Python engine; engine owns all transfers and authoritative state.
+3. Same-origin loopback-served PWA/API/WebSocket for desktop local mode.
+4. HTTPS/WSS reverse-proxied remote engine for remote mode.
+5. Engine-side filesystem access with explicit authorised roots.
+6. stdlib FTP/explicit-FTPS prototype and Paramiko SFTP prototype, with AsyncSSH retained as an alternative.
+7. SQLite durable job database; secrets stored outside SQLite.
+8. Protocol-aware resume only after identity validation and interoperability tests.
+
+**Phase 1 is not complete.** Outstanding gates include P1.12 browser communication PoC, real browser/platform checks, local filesystem PoC, remote deployment smoke test, protocol interoperability tests, transfer crash/recovery tests, and a reviewed security design.
+
 ### Work package C — Remote engine deployment
 
 - **P1.13:** Compare VPS, home-server and Docker deployment.
@@ -678,7 +807,7 @@ Transfer-IQ/
 
 | Phase | Name | Status |
 |---|---|---|
-| 0 | Product research and requirements | NOT STARTED |
+| 0 | Product research and requirements | IN PROGRESS |
 | 1 | Technical research and feasibility | RESEARCHING |
 | 2 | System architecture and API contracts | NOT STARTED |
 | 3 | UX and visual design | NOT STARTED |
@@ -697,12 +826,41 @@ Transfer-IQ/
 
 | Task | Work | Status | Evidence / next action |
 |---|---|---|---|
+| P1.1 | PWA installation/update support | RESEARCHING | Documentation-level matrix; test current stable browsers and install flows |
+| P1.2 | Service Worker/offline behaviour | RESEARCHING | Lifecycle limits documented; verify cache/update implementation assumptions |
+| P1.3 | File System Access API | RESEARCHING | Cross-browser gaps documented; implement feature-detection test |
+| P1.4 | Local filesystem restrictions | RESEARCHING | Engine-owned desktop filesystem + picker fallback recommended; PoC pending |
+| P1.5 | Browser background execution | RESEARCHING | Long-running transfer limitations documented; engine ownership confirmed |
+| P1.6 | Platform/browser capability matrix | RESEARCHING | Preliminary matrix added; device/version testing pending |
 | P1.7 | Secure-context requirements for localhost | RESEARCHING | Documentation reviewed; validate in browser PoC |
-| P1.8 | Origin controls, CORS and Local Network Access | RESEARCHING | Chrome/Edge and Firefox permission changes identified; validate browser versions |
-| P1.9 | Local HTTPS and certificate approaches | RESEARCHING | Same-origin loopback delivery is leading candidate; compare HTTPS only if required |
-| P1.10 | Engine discovery and first-time pairing | NOT STARTED | Design and test pairing after transport PoC |
+| P1.8 | Origin controls, CORS and Local Network Access | RESEARCHING | Chrome/Edge and Firefox permission changes identified; validate versions |
+| P1.9 | Local HTTPS and certificate approaches | RESEARCHING | Same-origin loopback delivery is leading candidate; validate |
+| P1.10 | Engine discovery and first-time pairing | RESEARCHING | Security requirements drafted; pairing flow still to design/test |
 | P1.11 | Token/session and WebSocket protection | RESEARCHING | Security requirements drafted; implement in PoC |
 | P1.12 | Minimal browser proof of concept | NOT STARTED | Build same-origin HTTP/WebSocket test and cross-origin comparison |
+| P1.13 | VPS/home-server/Docker comparison | RESEARCHING | Linux service primary, Docker optional; smoke test pending |
+| P1.14 | HTTPS/reverse proxy | RESEARCHING | Reverse proxy TLS termination recommended; validate deployment |
+| P1.15 | Startup/restart/health | RESEARCHING | systemd service and recovery requirements documented; test pending |
+| P1.16 | Persistent storage/backup/restore | RESEARCHING | Durable volumes and consistent SQLite backup required; test pending |
+| P1.17 | Remote authentication/network exposure | RESEARCHING | HTTPS, auth, firewall and outbound restrictions documented |
+| P1.18 | FTP library comparison | RESEARCHING | stdlib ftplib/FTP_TLS selected for prototype; server tests pending |
+| P1.19 | Explicit FTPS | RESEARCHING | TLS control and data channel requirements documented; certificate tests pending |
+| P1.20 | SFTP library comparison | RESEARCHING | Paramiko preferred prototype; AsyncSSH alternative; tests pending |
+| P1.21 | Multi-server compatibility | NOT STARTED | Select test servers and run interoperability matrix |
+| P1.22 | Protocol library decision | NOT STARTED | Final decision after interoperability evidence |
+| P1.23 | Transfer states/transitions | RESEARCHING | Provisional state machine documented; formal review pending |
+| P1.24 | Worker/concurrency model | RESEARCHING | Persistent workers and per-host/global limits recommended; load test pending |
+| P1.25 | Durable jobs/restart recovery | RESEARCHING | SQLite durable queue and reconciliation recommended; crash test pending |
+| P1.26 | FTP/FTPS/SFTP resume semantics | RESEARCHING | Protocol-specific caveats documented; server tests pending |
+| P1.27 | Partial-file/finalisation | RESEARCHING | Temporary files, validation and rename strategy documented |
+| P1.28 | Retry/backoff | RESEARCHING | Bounded backoff and permanent/transient error split documented |
+| P1.29 | Conflict handling | RESEARCHING | Ask/overwrite/skip/rename policies retained; race/atomicity design pending |
+| P1.30 | Platform secret stores | RESEARCHING | Desktop keyring and headless remote distinction documented |
+| P1.31 | SQLite metadata/secret references | RESEARCHING | Metadata-only DB and opaque secret references recommended |
+| P1.32 | Authentication/session/revocation | RESEARCHING | Security requirements documented; detailed design pending |
+| P1.33 | Threat model | RESEARCHING | SSRF, path traversal, DNS rebinding, localhost and log leakage identified |
+| P1.34 | Destination/filesystem boundaries | RESEARCHING | Explicit roots and outbound restrictions recommended |
+| P1.35 | Database migration/backup/retention | RESEARCHING | SQLite WAL limits and backup requirements documented; implementation tests pending |
 
 ## Research decision register
 
@@ -713,15 +871,15 @@ Transfer-IQ/
 | Local and remote deployment | Required | CONFIRMED |
 | GaugeIQ-inspired interface | Approved | CONFIRMED |
 | FTP / FTPS / SFTP | Required | CONFIRMED |
-| Python | Candidate | TO VALIDATE |
-| FastAPI | Candidate | TO VALIDATE |
-| Paramiko | Candidate | TO VALIDATE |
-| SQLite | Candidate | TO VALIDATE |
+| Python | Provisional engine language; validate packaging/runtime | RESEARCHING |
+| FastAPI | Provisional API candidate; validate async/worker integration | RESEARCHING |
+| Paramiko | Preferred SFTP prototype candidate; interoperability pending | RESEARCHING |
+| SQLite | Preferred single-host initial database; WAL/network-filesystem limits noted | RESEARCHING |
 | Local-engine communication | Same-origin local delivery is leading candidate; PoC pending | RESEARCHING |
-| Local filesystem strategy | Research required | OPEN |
-| Credential storage per platform | Research required | OPEN |
-| Transfer recovery semantics | Research required | OPEN |
-| Final browser support matrix | Research required | OPEN |
+| Local filesystem strategy | Engine-side desktop access; browser picker fallback for mobile/cross-browser | RESEARCHING |
+| Credential storage per platform | OS keyring desktop; protected headless secret store remote | RESEARCHING |
+| Transfer recovery semantics | Durable SQLite state; protocol-specific resume only after validation | RESEARCHING |
+| Final browser support matrix | Preliminary capability matrix documented; real device/browser validation pending | RESEARCHING |
 
 ## Task-level progress record
 
