@@ -236,3 +236,6 @@ The implementation must preserve the following ownership boundaries. These assig
 
 
 **Checkpoint-to-swap interruption boundary:** The restore coordinator's PoC now has a deterministic fault-injection seam after its own verified WAL TRUNCATE checkpoint and before promotion. The regression test interrupts there, checks that the old active generation and committed data remain intact, runs journal recovery, and retries successfully. This is controlled interruption evidence only; it does not replace subprocess kill/power-loss tests. The updated cross-platform CI run is pending.
+
+
+**Actual process termination at checkpoint-to-swap:** In addition to the controlled interruption case, the PoC now starts a child restore coordinator and forcibly terminates it after a signal emitted only once the WAL TRUNCATE checkpoint has been verified, but before candidate promotion begins. Parent-process startup recovery must retain the original active database and committed row. This is an actual process-kill test (not a hard power-loss test); cross-platform CI is pending.
