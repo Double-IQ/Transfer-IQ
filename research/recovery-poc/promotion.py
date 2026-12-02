@@ -41,7 +41,7 @@ def _digest(path: Path) -> str:
 
 def _validate_version(version: object) -> str:
     if (not isinstance(version, str) or not version.startswith("db-")
-            or len(version) <= 3 or "/" in version or "\\\\" in version
+            or len(version) <= 3 or "/" in version or "\\" in version
             or version in (".", "..")):
         raise PromotionError("invalid version identifier")
     return version
