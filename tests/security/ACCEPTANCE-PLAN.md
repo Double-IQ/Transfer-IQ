@@ -100,7 +100,80 @@ The backend language/framework is not fixed by this plan. Use the selected imple
 | API-09 | Common operation polling | Every async create response's Location resolves to GET /operations/{operation_id}; polling is owner-scoped and returns the correct operation kind/state/result. |
 | API-10 | Safe operation results | Operation results, errors and diagnostic download metadata contain no credentials, absolute paths outside authorised disclosure, or internal stack traces. |
 
-## 7. Test execution and release gates
+## 7. Database migration, backup and restore failure-injection tests
+
+These cases define the required runtime test suite for the migration runner and recovery coordinator. They are not covered by the current static contract/schema validator. Tests must use disposable database files on the same filesystem as their staging/backup destinations, deterministic fault-injection hooks, an injectable clock, and a recording worker/scheduler supervisor. Each destructive scenario starts from a byte-for-byte preserved baseline and verifies both logical contents and the live database file identity where relevant.
+
+### 7.1 Migration manifest and ledger integrity
+
+| ID | Scenario | Required assertion |
+|---|---|---|
+| MIG-01 | Fresh install | Empty database applies migrations in ascending order; the initial schema and version-1 ledger row appear together; no API/worker becomes ready before validation completes. |
+| MIG-02 | Exact checksum | Runner hashes exact migration bytes (UTF-8, no BOM, LF); manifest checksum matches and is stored exactly. A newline, byte-order-mark or content change produces a mismatch. |
+| MIG-03 | Modified historical migration | Change one byte in an already-applied migration; startup fails closed, reports only migration identity/expected-vs-actual digest, and does not modify the database or ledger. |
+| MIG-04 | Unknown installed version | Insert a ledger version absent from the bundled manifest; startup refuses to run and preserves all database bytes. |
+| MIG-05 | Newer database | Open a database whose highest installed version exceeds the engine's manifest; startup refuses downgrade and leaves data untouched. |
+| MIG-06 | Missing historical migration | Remove or skip a manifest version required between installed and pending versions; startup stops before applying any pending migration. |
+| MIG-07 | Ledger tampering | Duplicate version/name, malformed checksum, altered filename or non-contiguous version sequence is rejected before DDL executes. |
+| MIG-08 | Concurrent engine startup | Start two engine processes against the same database; exactly one obtains the migration lock, the other waits within the bounded timeout or exits not-ready, and only one migration/ledger row is applied. |
+| MIG-09 | Lock timeout / stale lock | Hold the migration lock beyond the configured timeout; second startup fails safely. A stale lock is reclaimed only when process ownership/death is proven; never by age alone. |
+| MIG-10 | Engine-version metadata | Each applied row records the engine version that applied it; changing this informational value cannot bypass filename/checksum validation. |
+
+### 7.2 Transactional migration and interruption
+
+| ID | Scenario | Required assertion |
+|---|---|---|
+| MIG-11 | DDL failure midway | Inject a SQL constraint/syntax/intentional failure after earlier DDL statements; the migration transaction rolls back all schema changes and its ledger row. |
+| MIG-12 | Failure before ledger insert | Complete migration DDL, then fail before ledger insertion; neither the DDL nor ledger row is committed. |
+| MIG-13 | Failure during ledger insert | Cause ledger insert/check constraint failure; DDL rolls back and installed schema version remains unchanged. |
+| MIG-14 | Process kill during migration | Terminate the engine at deterministic points before DDL, between DDL statements, after DDL and before commit; SQLite recovery leaves either the complete old migration state or complete new state, never a partially committed version. |
+| MIG-15 | Commit outcome ambiguity | Simulate process loss immediately after commit but before the runner receives confirmation; next startup inspects the ledger and schema, recognises a fully applied migration and does not reapply it. |
+| MIG-16 | Postcondition failure | Force a declared postcondition, integrity check or foreign-key check to fail; startup stays blocked, preserves the pre-upgrade backup and does not start workers. If the migration already committed, mark the database as requiring restore/operator recovery rather than attempting an unsafe implicit rollback. |
+| MIG-17 | Backup unavailable before upgrade | Make backup creation, validation, encryption or promotion fail; do not begin a data-changing migration. |
+| MIG-18 | Disk full / read-only database | Inject SQLITE_FULL, SQLITE_READONLY and SQLITE_BUSY at lock, DDL, ledger and commit boundaries; use bounded retries only for transient busy conditions and preserve a recoverable state. |
+| MIG-19 | Unsupported SQLite capability | Remove/disable a required capability or provide an older SQLite runtime; fail before migration and report the required capability/version. |
+| MIG-20 | API and worker readiness gate | During lock acquisition, migration, postcondition checks and reconciliation, authenticated application routes, scheduler and workers remain unavailable; no transfer is claimed or modified. |
+
+### 7.3 Backup creation and verification
+
+| ID | Scenario | Required assertion |
+|---|---|---|
+| BAK-01 | Online backup during concurrent writes | Run readers and committed writers while taking an Online Backup API snapshot; backup opens independently and contains every transaction committed before its snapshot boundary, with no partially committed transaction. |
+| BAK-02 | Uncommitted transaction | Hold an uncommitted write while snapshotting; the backup contains none of that transaction's changes. |
+| BAK-03 | WAL sidecar activity | Keep WAL writes/checkpoints active; prove the backup is consistent and no implementation copies only the main database file. |
+| BAK-04 | VACUUM INTO alternative | Where supported, create a compact snapshot and verify integrity, foreign keys and expected migration ledger. Simulate interrupted output and ensure it is never promoted. |
+| BAK-05 | Manifest verification | Validate schema version, ordered migration names/checksums, engine version, backup method, size and cryptographic digest against the actual snapshot. |
+| BAK-06 | Corrupt/truncated backup | Flip bytes, truncate the file or provide a malformed SQLite database; verification rejects it and leaves the live database untouched. |
+| BAK-07 | Digest or manifest tampering | Modify digest, schema version, migration checksum or manifest fields; reject before restore/promotion. |
+| BAK-08 | Foreign-key or integrity violation | Supply a snapshot with failed integrity_check or foreign_key_check; reject it even if the file opens successfully. |
+| BAK-09 | Encryption/key unavailable | Missing, wrong or inaccessible backup encryption key fails closed; never create or promote an unencrypted fallback silently. |
+| BAK-10 | Atomic promotion interruption | Kill the process before and during promotion; recovery leaves either the previous verified backup or the complete new verified backup discoverable, never a partial file under the verified name. |
+| BAK-11 | Retention cleanup | Cleanup removes only expired verified backups after a newer verified backup exists; never delete the last known-good backup or a backup referenced by an active restore. |
+| BAK-12 | Backup during migration exclusion | Backup/restore and migration locks coordinate so no backup is labelled as a stable schema snapshot while a migration is partially applied. |
+
+### 7.4 Restore, secret-store reconciliation and safe restart
+
+| ID | Scenario | Required assertion |
+|---|---|---|
+| RST-01 | Valid restore | Stop API/workers, stage and verify a known-good backup, atomically promote it, then reopen and validate schema/integrity/FKs before readiness. |
+| RST-02 | Invalid restore candidate | Corrupt digest, checksum, schema or database; reject candidate and preserve the current live database byte-for-byte. |
+| RST-03 | Interrupted restore staging | Kill during copy/decrypt/validation; current live database remains usable and incomplete staging files are not selected on next startup. |
+| RST-04 | Interrupted live replacement | Inject termination around atomic rename/swap; startup deterministically selects a fully verified old or new database using a durable restore journal, never an ambiguous partial state. |
+| RST-05 | Old session revocation | After restore, all sessions created after the backup and all restored sessions are revoked; owner must authenticate again. |
+| RST-06 | Worker lease fencing | Generate a new engine instance identity and lease generation; any worker holding pre-restore lease/token is rejected, even if its old lease row exists in restored data. |
+| RST-07 | In-flight transfer reconciliation | Queued, running, paused, retrying, finalising and attention-required jobs are reconciled from durable checkpoints and filesystem/remote observations before scheduling resumes. |
+| RST-08 | Finalisation crash window | Restore around temp-file rename/completion transaction boundaries; never report complete until destination verification succeeds; ambiguous outcomes enter a recoverable attention state. |
+| RST-09 | Missing credential-provider material | Restore DB without its separate secret-store backup; profiles remain visible but affected jobs cannot start and are clearly marked as requiring credential repair. No empty/default credential is substituted. |
+| RST-10 | Secret-store backup mismatch | Secret-provider identity/version or integrity does not match the restore manifest; isolate affected references and require explicit operator repair. |
+| RST-11 | Restore after schema evolution | Restore each supported older backup using a compatible engine, then apply forward migrations with a fresh verified pre-upgrade backup; no automatic downgrade. |
+| RST-12 | Post-restore readiness | API remains not-ready until schema, secret references, session revocation, lease fencing and job reconciliation complete; scheduler/workers start only after all required checks pass. |
+| RST-13 | Recovery objective measurement | Record restore duration, backup age/data-loss boundary, database size and reconciliation time; compare measured results to provisional four-hour RTO and actual backup-based RPO without presenting targets as achieved. |
+
+**Required failure-injection mechanics:** Provide named deterministic checkpoints around lock acquisition/release, backup start/finish/verification/promotion, each migration statement/ledger insert/commit, restore staging/validation/swap, session revocation, lease fencing and job reconciliation. The test harness must be able to raise an exception, simulate process termination or force SQLite errors at each checkpoint. Test assertions must inspect the reopened database, ledger, backup files, readiness state, worker process state and redacted logs—not merely the return value from the method under test.
+
+**Data-preservation invariant:** At every failure point, there must be at least one explicitly identified recoverable state: the unchanged live database, a fully committed migrated database plus verified pre-upgrade backup, or a fully verified restored database. Never delete the last verified backup or replace a live database with an unverified candidate. Do not retry non-idempotent filesystem/remote transfer finalisation merely because database restoration succeeded.
+
+## 8. Test execution and release gates
 
 ### CI layers
 
@@ -119,7 +192,7 @@ The backend language/framework is not fixed by this plan. Use the selected imple
 - Any exception to a test must have a documented threat analysis, explicit product decision and regression test.
 - Store only redacted test artifacts. Never publish raw test secrets, private keys, session tokens or setup proofs in CI logs/artifacts.
 
-## 8. Traceability
+## 9. Traceability
 
 | Design source | Test groups |
 |---|---|
