@@ -875,3 +875,26 @@ def test_promotion_metadata_publication_failures_recover_from_atomic_commit_poin
         assert json.loads((root / "restore-journal.json").read_text())["phase"] == "COMPLETE"
     else:
         assert not (root / "db-new").exists()
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows MoveFileExW write-through adapter")
+def test_windows_write_through_adapter_replaces_metadata_and_publishes_directory(
+    tmp_path: Path,
+) -> None:
+    from promotion import _replace_path
+
+    previous = tmp_path / "active.json"
+    replacement = tmp_path / "active.pending"
+    previous.write_text('{"version":"db-old"}', encoding="utf-8")
+    replacement.write_text('{"version":"db-new"}', encoding="utf-8")
+    _replace_path(replacement, previous, replace_existing=True)
+    assert json.loads(previous.read_text(encoding="utf-8")) == {"version": "db-new"}
+    assert not replacement.exists()
+
+    staging = tmp_path / ".staging-test"
+    published = tmp_path / "db-test"
+    staging.mkdir()
+    (staging / "database.sqlite").write_bytes(b"verified candidate")
+    _replace_path(staging, published)
+    assert (published / "database.sqlite").read_bytes() == b"verified candidate"
+    assert not staging.exists()
