@@ -170,7 +170,7 @@ def main() -> None:
     # The runtime test plan is part of the contract's security traceability.
     require(EVENTS_PATH.exists(), "WebSocket event contract is missing")
     events_contract = EVENTS_PATH.read_text(encoding="utf-8")
-    for event_term in ("snapshot barrier", "replay", "backpressure", "EVT-01", "EVT-12"):
+    for event_term in ("snapshot barrier", "replay", "backpressure", "hmac", "stream_sequence", "EVT-01", "EVT-12"):
         require(event_term.lower() in events_contract.lower(),
                 f"WebSocket event contract is missing {event_term}")
     require(PLAN_PATH.exists(), "Security acceptance-test plan is missing")
