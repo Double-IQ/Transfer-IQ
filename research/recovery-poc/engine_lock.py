@@ -31,18 +31,6 @@ def _is_reparse_or_symlink(path: Path) -> bool:
     return bool(getattr(metadata, "st_file_attributes", 0) & 0x0400)
 
 
-
-def _is_reparse_or_symlink(path: Path) -> bool:
-    """Detect symbolic links and Windows reparse-point lock paths."""
-    try:
-        metadata = path.lstat()
-    except FileNotFoundError:
-        return False
-    if stat.S_ISLNK(metadata.st_mode):
-        return True
-    return bool(getattr(metadata, "st_file_attributes", 0) & 0x0400)
-
-
 class LockTimeout(TimeoutError):
     """The lock was not acquired before the caller's deadline."""
 
@@ -66,11 +54,16 @@ class EngineFileLock:
             # Prevent a pre-existing symlink from redirecting the lock onto
             # an unrelated file on platforms that expose O_NOFOLLOW.
             flags |= getattr(os, "O_NOFOLLOW", 0)
-            if _is_reparse_or_symlink(self.path):
-                raise OSError("engine lock path must not be a symlink or reparse point")
-            if _is_reparse_or_symlink(self.path):
-                raise OSError("engine lock path must not be a symlink or reparse point")
-            fd = os.open(self.path, flags, 0o600)
+            if os.name == "nt":
+                from windows_paths import open_checked_windows_file
+                fd = open_checked_windows_file(
+                    self.path, access="readwrite", disposition="open_always",
+                    os_flags=os.O_RDWR | os.O_BINARY,
+                )
+            else:
+                if _is_reparse_or_symlink(self.path):
+                    raise OSError("engine lock path must not be a symlink or reparse point")
+                fd = os.open(self.path, flags, 0o600)
             if not stat.S_ISREG(os.fstat(fd).st_mode):
                 raise OSError("engine lock path is not a regular file")
             self._file = os.fdopen(fd, "r+b")
