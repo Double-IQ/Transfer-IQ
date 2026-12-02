@@ -826,3 +826,52 @@ def test_truncated_or_corrupt_journal_after_pointer_switch_preserves_both_versio
     assert (root / "active.json").read_bytes() == pointer_before
     assert old_path.exists() and marker(old_path) == "old"
     assert new_path.exists() and marker(new_path) == "new"
+
+
+@pytest.mark.parametrize("failed_publication,expected_active", [
+    ("swap_journal", "old"),
+    ("active_pointer", "old"),
+    ("complete_journal", "new"),
+])
+def test_promotion_metadata_publication_failures_recover_from_atomic_commit_point(
+    tmp_path: Path, monkeypatch, failed_publication: str, expected_active: str,
+) -> None:
+    import promotion
+
+    root = tmp_path / "store"
+    old_source = tmp_path / "old.sqlite"
+    new_source = tmp_path / "new.sqlite"
+    make_database(old_source, "old")
+    make_database(new_source, "new")
+    promote_database(root, "db-old", old_source)
+
+    original_atomic_json = promotion._atomic_json
+    calls = 0
+
+    def fail_selected_publication(path, value):
+        nonlocal calls
+        calls += 1
+        # Calls 1-3 are candidate journal, SWAP_STARTED journal, and
+        # active pointer. Call 4 is the final COMPLETE journal.
+        selected = {
+            "swap_journal": 2,
+            "active_pointer": 3,
+            "complete_journal": 4,
+        }[failed_publication]
+        if calls == selected:
+            raise OSError(f"injected {failed_publication} publication failure")
+        return original_atomic_json(path, value)
+
+    monkeypatch.setattr(promotion, "_atomic_json", fail_selected_publication)
+    with pytest.raises(OSError, match="injected"):
+        promote_database(root, "db-new", new_source)
+
+    monkeypatch.setattr(promotion, "_atomic_json", original_atomic_json)
+    recovered = recover_interrupted_promotion(root)
+    assert marker(recovered) == expected_active
+    assert marker(root / "db-old" / "database.sqlite") == "old"
+    if expected_active == "new":
+        assert marker(root / "db-new" / "database.sqlite") == "new"
+        assert json.loads((root / "restore-journal.json").read_text())["phase"] == "COMPLETE"
+    else:
+        assert not (root / "db-new").exists()
