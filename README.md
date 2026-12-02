@@ -1793,7 +1793,7 @@ The plan defines an isolated test harness using temporary databases/filesystems,
 
 #### 2.6 WebSocket event contract (2026-12-02)
 
-**Status:** DETAILED DESIGN BASELINE — protocol, synchronization and recovery rules are documented in `api/EVENTS.md`; static contract checks pass in CI run 46847425581; no WebSocket server/client implementation or runtime tests are claimed.
+**Status:** DETAILED DESIGN BASELINE — protocol, synchronization and recovery rules are documented in `api/EVENTS.md`; static contract checks pass in CI run 46848110511; no WebSocket server/client implementation or runtime tests are claimed.
 
 - Endpoint: same-origin GET /api/v1/events, cookie-authenticated with the `__Host-tq_session` session and exact Origin/Host validation.
 - Negotiated subprotocol: `transferiq.v1`. No tokens or credentials in query strings or subprotocol values.
@@ -2816,8 +2816,8 @@ Transfer-IQ/
 |---|---|---|---|
 | P2.1 | Component responsibilities and dependency boundaries | IN PROGRESS | Initial component ownership/dependency map documented; review against real workflows |
 | P2.2 | Common protocol adapter contract | IN PROGRESS | Capability-based logical interface drafted; refine after independent server interoperability evidence |
-| P2.3 | HTTP API routes, schemas and error contract | IN PROGRESS | OpenAPI consistency decisions incorporated; structural/reference validation, static security-contract checks and Redocly semantic lint passed in GitHub Actions run 46847425581. Only remaining lint warning is the intentional WebSocket 101 upgrade lacking a conventional 2xx response; runtime/browser tests and final contract review remain |
-| P2.4 | WebSocket events and reconnect contract | IN PROGRESS | Detailed subprotocol, owner-scoped durable cursor, snapshot barrier, replay/resync, ephemeral progress and backpressure contract documented in api/EVENTS.md; static event-contract guard passes in CI run 46847425581; owner-scoped cursor schema now specified in §2.7A; implement EVT-01–EVT-12 against the engine |
+| P2.3 | HTTP API routes, schemas and error contract | IN PROGRESS | OpenAPI consistency decisions incorporated; structural/reference validation, static security-contract checks and Redocly semantic lint passed in GitHub Actions run 46848110511. Only remaining lint warning is the intentional WebSocket 101 upgrade lacking a conventional 2xx response; runtime/browser tests and final contract review remain |
+| P2.4 | WebSocket events and reconnect contract | IN PROGRESS | Detailed subprotocol, owner-scoped durable cursor, snapshot barrier, replay/resync, ephemeral progress and backpressure contract documented in api/EVENTS.md; static event-contract guard passes in CI run 46848110511; owner-scoped cursor schema now specified in §2.7A; implement EVT-01–EVT-12 against the engine |
 | P2.5 | Data model and entity relationships | IN PROGRESS | Logical schema and concrete baseline DDL drafted in §§2.7A–2.7B, including canonical owner-scoped engine_events cursor log and transactional outbox; resolve remaining composite owner/job/attempt/lease constraints, then execute migration and recovery tests |
 | P2.6 | Transfer state machine and legal transitions | IN PROGRESS | API command mapping in §2.5A and worker pause/cancel/finalisation acknowledgement in §2.5B; complete edge-case transition review |
 | P2.7 | Local and remote trust boundaries | RESEARCHING | Phase 1 architecture/security research incorporated; validate with browser and deployment tests |
