@@ -550,3 +550,29 @@ def test_recovery_rejects_journal_candidate_with_missing_or_changed_database(
 
     assert marker(active_database(root)) == "old"
     assert candidate_db.exists()
+
+
+
+def test_database_validation_supports_uri_special_characters_in_path(
+    tmp_path: Path,
+) -> None:
+    root = tmp_path / "store #1"
+    candidate = tmp_path / "candidate ? # %.sqlite"
+    make_database(candidate, "special-path")
+    promoted = promote_database(root, "db-special", candidate)
+    assert marker(promoted) == "special-path"
+
+
+def test_promotion_rejects_symlinked_candidate_database(tmp_path: Path) -> None:
+    source = tmp_path / "source.sqlite"
+    linked = tmp_path / "linked.sqlite"
+    root = tmp_path / "store"
+    make_database(source, "outside")
+    try:
+        linked.symlink_to(source)
+    except OSError:
+        pytest.skip("file symlinks are unavailable on this runner")
+
+    with pytest.raises(PromotionError, match="must not be a symlink"):
+        promote_database(root, "db-linked", linked)
+    assert not (root / "active.json").exists()
