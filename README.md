@@ -1240,9 +1240,9 @@ Create request:
 }
 ```
 
-Allowed operations and directions must be explicitly enumerated. Initial directions: `upload`, `download), and `server_to_server` is excluded unless a later design proves safe support. For v1, source and destination must be one local endpoint and one remote endpoint; local-to-local file management is handled by file operations, not the transfer queue. Verification mode is capability-aware: `size` where available, `checksum` only when both sides expose a compatible trustworthy checksum, otherwise an explicit documented weaker verification mode or a user-visible unsupported result. Never claim checksum verification when only size was compared.
+Allowed operations and directions must be explicitly enumerated. Initial directions: `upload`, `download`; `server_to_server` is excluded unless a later design proves safe support. For v1, source and destination must be one local endpoint and one remote endpoint; local-to-local file management is handled by file operations, not the transfer queue. Verification mode is capability-aware: `size` where available, `checksum` only when both sides expose a compatible trustworthy checksum, otherwise an explicit documented weaker verification mode or a user-visible unsupported result. Never claim checksum verification when only size was compared.
 
-Conflict policies: `ask`, `overwrite`, `skip`, `rename). The server enforces the selected policy at execution time because the destination may change after the UI's initial listing. `ask` pauses in a dedicated conflict-resolution state/attention condition; it must not overwrite automatically.
+Conflict policies: `ask`, `overwrite`, `skip`, `rename`. The server enforces the selected policy at execution time because the destination may change after the UI's initial listing. `ask` moves the job to `NEEDS_ATTENTION` with reason code `DESTINATION_CONFLICT`; it must not overwrite automatically.
 
 Creation requires an `Idempotency-Key`. The response is `202 Accepted` with a durable job resource in `QUEUED`, plus a `Location` header for the job. Repeating the same key and body returns the same job; same key with a different body returns `409 IDEMPOTENCY_KEY_REUSED`.
 
@@ -1255,7 +1255,7 @@ Sensitive absolute local paths and credential references are not returned; paths
 
 ##### Transfer command contract and state mapping
 
-All commands target `POST /api/v1/transfers/{id}/{command}`, require owner authorisation, an `Idempotency-Key`, and the current `expected_state_version`. Commands are persisted before acknowledgement. A `202 Accepted` means the command is durably accepted, not that the worker has already reached the requested state.
+All commands target `POST /api/v1/transfers/{id}/{command}`, require owner authorisation, an `Idempotency-Key`, and the current `expected_state_version`. Commands are persisted before acknowledgement. A `202 Accepted` means the command is durably accepted, not that the worker has already reached the requested state. Conflict resolution does not add a new state: it uses `NEEDS_ATTENTION` with a specific reason code, preserving the existing formal state machine.
 
 | Command | Allowed current state(s) | Durable effect | Expected eventual result |
 |---|---|---|---|
@@ -1263,7 +1263,7 @@ All commands target `POST /api/v1/transfers/{id}/{command}`, require owner autho
 | `resume` | `PAUSED` | Clear pause intent and queue revalidation | `VALIDATING`, then normal flow |
 | `cancel` | Any non-terminal state except already cancelling | Persist cancellation request | `CANCEL_REQUESTED` then `CANCELLED`; uncertain cleanup → `NEEDS_ATTENTION` |
 | `retry` | `FAILED` or `NEEDS_ATTENTION`; `RETRY_WAIT` may be expedited explicitly | Create a new auditable attempt after checking retry eligibility | `VALIDATING`; unsafe ambiguity remains blocked pending user resolution |
-| `resolve-conflict` | Conflict-waiting job only | Persist selected resolution and expected destination identity | Revalidation, then `VALIDATING` or `TRANSFERRING` as appropriate |
+| `resolve-conflict` | `NEEDS_ATTENTION` with reason `DESTINATION_CONFLICT` only | Persist selected resolution and expected destination identity | Revalidation, then `VALIDATING` or `TRANSFERRING` as appropriate |
 
 A queued job may be cancelled directly to `CANCELLED` before any worker starts. A cancel command against a terminal job returns `409 TRANSFER_TERMINAL`; it does not mutate history. Pause during `CONNECTING`, `VERIFYING` or `FINALISING` is not promised in the first contract; UI must disable it or explain the safe boundary. Cancellation in `FINALISING` may require reconciliation rather than interruption.
 
