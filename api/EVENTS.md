@@ -1,7 +1,7 @@
 # TransferIQ WebSocket event contract
 
 **Date:** 2026-12-02  
-**Status:** Detailed design proposal — no WebSocket server or browser client is implemented. The OpenAPI handshake and static event-contract guard passed GitHub Actions run 46848110511.  
+**Status:** Detailed design proposal — no WebSocket server or browser client is implemented. The OpenAPI handshake and static event-contract guard passed GitHub Actions run 46848756765.  
 **Endpoint:** GET /api/v1/events  
 **Subprotocol:** transferiq.v1
 
