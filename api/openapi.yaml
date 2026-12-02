@@ -11,8 +11,8 @@ info:
   license:
     name: Proprietary
 servers:
-  - url: http://127.0.0.1:8765/api/v1
-    description: Proposed local-engine origin; production port and TLS arrangement remain configurable.
+  - url: https://localhost:8765/api/v1
+    description: Proposed desktop-local secure loopback origin; the engine must provision and trust its local TLS certificate before authentication is enabled.
   - url: https://engine.example.invalid/api/v1
     description: Placeholder for a remotely hosted engine. Replace before deployment.
 tags:
@@ -244,7 +244,9 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '200':
-          description: Safe connection profile.
+          description: Safe connection profile and strong resource validator.
+          headers:
+            ETag: { $ref: '#/components/headers/ETag' }
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ConnectionResponse' }
@@ -263,10 +265,13 @@ paths:
           application/json:
             schema: { $ref: '#/components/schemas/ConnectionPatchRequest' }
       responses:
+        '428': { $ref: '#/components/responses/PreconditionRequired' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '200':
-          description: Updated profile.
+          description: Updated profile and new strong resource validator.
+          headers:
+            ETag: { $ref: '#/components/headers/ETag' }
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ConnectionResponse' }
@@ -463,6 +468,23 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
   /files/roots/{root_id}:
     parameters: [{ $ref: '#/components/parameters/RootId' }]
+    get:
+      tags: [Files]
+      operationId: getFilesystemRoot
+      summary: Get a filesystem root
+      x-transferiq-access: local-engine-interactive-owner-session
+      description: Root metadata is visible only to the paired owner on the desktop-local engine.
+      responses:
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '200':
+          description: Root metadata and strong resource validator.
+          headers:
+            ETag: { $ref: '#/components/headers/ETag' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RootResponse' }
+        '404': { $ref: '#/components/responses/NotFound' }
     patch:
       tags: [Files]
       operationId: updateFilesystemRoot
@@ -477,10 +499,13 @@ paths:
           application/json:
             schema: { $ref: '#/components/schemas/RootPatchRequest' }
       responses:
+        '428': { $ref: '#/components/responses/PreconditionRequired' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '200':
-          description: Updated root metadata.
+          description: Updated root metadata and new strong resource validator.
+          headers:
+            ETag: { $ref: '#/components/headers/ETag' }
           content:
             application/json:
               schema: { $ref: '#/components/schemas/RootResponse' }
@@ -669,6 +694,7 @@ paths:
       tags: [Transfers]
       operationId: commandTransfer
       summary: Send a transfer command
+      description: A stale expected_state_version returns 409 TRANSFER_STATE_VERSION_CONFLICT; a valid command is durably accepted once, and its completion is asynchronous. Idempotency-Key duplicates follow the common idempotency contract.
       security: [{ sessionCookie: [], csrfHeader: [], idempotencyKey: [] }]
       requestBody:
         required: true
@@ -732,7 +758,9 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '200':
-          description: Allow-listed owner preferences only.
+          description: Allow-listed owner preferences and strong resource validator.
+          headers:
+            ETag: { $ref: '#/components/headers/ETag' }
           content:
             application/json:
               schema: { $ref: '#/components/schemas/SettingsResponse' }
@@ -748,10 +776,13 @@ paths:
           application/json:
             schema: { $ref: '#/components/schemas/SettingsPatchRequest' }
       responses:
+        '428': { $ref: '#/components/responses/PreconditionRequired' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '200':
-          description: Updated preferences and new version.
+          description: Updated preferences, new version and strong resource validator.
+          headers:
+            ETag: { $ref: '#/components/headers/ETag' }
           content:
             application/json:
               schema: { $ref: '#/components/schemas/SettingsResponse' }
@@ -901,7 +932,7 @@ components:
       name: If-Match
       in: header
       required: true
-      description: Strong ETag returned by the resource GET/representation. A missing precondition is 428; a stale validator returns 412 and no mutation occurs.
+      description: Send the exact strong ETag returned by the corresponding resource GET. A stale validator returns 412 and no mutation occurs; if the header is omitted despite this contract, the engine returns 428.
       schema: { type: string, minLength: 1, maxLength: 256 }
     ConnectionId:
       name: connection_id
@@ -948,7 +979,12 @@ components:
         application/json:
           schema: { $ref: '#/components/schemas/ErrorResponse' }
     PreconditionFailed:
-      description: Required conditional request validator is missing or no longer matches.
+      description: The supplied strong validator no longer matches the current resource; no mutation occurred.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+    PreconditionRequired:
+      description: A required conditional request validator was omitted; no mutation occurred.
       content:
         application/json:
           schema: { $ref: '#/components/schemas/ErrorResponse' }
@@ -1366,6 +1402,7 @@ components:
     TransferCommandRequest:
       type: object
       additionalProperties: false
+      description: expected_state_version is a domain concurrency guard. If the transfer's current state version differs, the command is rejected with 409 TRANSFER_STATE_VERSION_CONFLICT and no command is queued.
       properties:
         expected_state_version: { type: integer, minimum: 1 }
         reason: { type: string, maxLength: 256 }
