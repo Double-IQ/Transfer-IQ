@@ -418,3 +418,111 @@ def test_recovery_removes_unpublished_atomic_metadata_temporary_files(
     recovered = recover_interrupted_promotion(root)
     assert marker(recovered) == "old"
     assert not abandoned.exists()
+
+
+@pytest.mark.parametrize(
+    ("interrupt_at", "expected"),
+    [("after_version_publish", "old"), ("before_pointer", "old"), ("after_pointer", "new")],
+)
+def test_repeated_restart_recovery_is_idempotent_at_every_promotion_boundary(
+    tmp_path: Path, interrupt_at: str, expected: str,
+) -> None:
+    root = tmp_path / "store"
+    old_source, new_source = tmp_path / "old.sqlite", tmp_path / "new.sqlite"
+    make_database(old_source, "old")
+    make_database(new_source, "new")
+    promote_database(root, "db-old", old_source)
+
+    with pytest.raises(RuntimeError):
+        promote_database(root, "db-new", new_source, interrupt_at=interrupt_at)
+
+    first = recover_interrupted_promotion(root)
+    snapshot = (root / "restore-journal.json").read_bytes()
+    second = recover_interrupted_promotion(root)
+    third = recover_interrupted_promotion(root)
+
+    assert first == second == third == active_database(root)
+    assert marker(first) == expected
+    assert (root / "restore-journal.json").read_bytes() == snapshot
+    assert json.loads(snapshot)["phase"] == ("COMPLETE" if expected == "new" else "CANDIDATE_VERIFIED")
+    assert not (root / "db-new").exists() if expected == "old" else (root / "db-new").exists()
+
+
+@pytest.mark.parametrize("phase", ["CANDIDATE_VERIFIED", "SWAP_STARTED"])
+def test_recovery_retains_old_pointer_and_discards_only_journal_identified_candidate(
+    tmp_path: Path, phase: str,
+) -> None:
+    import hashlib
+    root = tmp_path / "store"
+    old_source, candidate_source = tmp_path / "old.sqlite", tmp_path / "candidate.sqlite"
+    make_database(old_source, "old")
+    make_database(candidate_source, "unactivated-candidate")
+    promote_database(root, "db-old", old_source)
+    digest = hashlib.sha256(candidate_source.read_bytes()).hexdigest()
+    candidate_dir = root / "db-candidate"
+    candidate_dir.mkdir()
+    (candidate_dir / "database.sqlite").write_bytes(candidate_source.read_bytes())
+    (root / "restore-journal.json").write_text(
+        json.dumps({"version": "db-candidate", "sha256": digest, "phase": phase}),
+        encoding="utf-8",
+    )
+
+    recovered = recover_interrupted_promotion(root)
+    assert recovered == active_database(root)
+    assert marker(recovered) == "old"
+    assert not candidate_dir.exists()
+
+
+@pytest.mark.parametrize(
+    "journal",
+    [
+        {"version": "db-other", "sha256": "0" * 64, "phase": "UNKNOWN"},
+        {"version": "db-other", "sha256": "0" * 64, "phase": "COMPLETE"},
+        {"version": "db-other", "sha256": "0" * 64, "phase": "SWAP_STARTED", "extra": "unexpected"},
+        {"version": "db-other", "sha256": "0" * 64},
+        [],
+        "stale-journal",
+    ],
+)
+def test_malformed_or_stale_restore_journal_fails_closed_without_changing_live_pointer(
+    tmp_path: Path, journal,
+) -> None:
+    root = tmp_path / "store"
+    old_source = tmp_path / "old.sqlite"
+    make_database(old_source, "old")
+    promote_database(root, "db-old", old_source)
+    pointer_before = (root / "active.json").read_bytes()
+    (root / "restore-journal.json").write_text(json.dumps(journal), encoding="utf-8")
+
+    with pytest.raises(PromotionError):
+        recover_interrupted_promotion(root)
+
+    assert (root / "active.json").read_bytes() == pointer_before
+    assert marker(active_database(root)) == "old"
+
+
+def test_recovery_rejects_journal_candidate_with_missing_or_changed_database(
+    tmp_path: Path,
+) -> None:
+    import hashlib
+    root = tmp_path / "store"
+    old_source, candidate_source = tmp_path / "old.sqlite", tmp_path / "candidate.sqlite"
+    make_database(old_source, "old")
+    make_database(candidate_source, "candidate")
+    promote_database(root, "db-old", old_source)
+    digest = hashlib.sha256(candidate_source.read_bytes()).hexdigest()
+    candidate_dir = root / "db-candidate"
+    candidate_dir.mkdir()
+    candidate_db = candidate_dir / "database.sqlite"
+    candidate_db.write_bytes(candidate_source.read_bytes())
+    (root / "restore-journal.json").write_text(
+        json.dumps({"version": "db-candidate", "sha256": digest, "phase": "SWAP_STARTED"}),
+        encoding="utf-8",
+    )
+    candidate_db.write_bytes(b"tampered candidate")
+
+    with pytest.raises(PromotionError, match="candidate failed recovery validation"):
+        recover_interrupted_promotion(root)
+
+    assert marker(active_database(root)) == "old"
+    assert candidate_db.exists()
