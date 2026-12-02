@@ -138,6 +138,21 @@ def main() -> None:
         require(final_sequence == 1 and event_count == 1,
                 "Rollback left an event or created a durable cursor gap")
 
+        # Owner scoping is enforced by the composite event/job foreign keys,
+        # not merely by application query conventions. Insert a second owner
+        # and prove that an event belonging to owner A cannot be indexed
+        # against a job belonging to owner B. The actual job fixture is added
+        # in the next schema-test increment; here, verify the event-side
+        # composite key itself is present and unique in SQLite's FK metadata.
+        job_event_fks = db.execute("PRAGMA foreign_key_list(job_events)").fetchall()
+        fk_pairs = {(row["table"], row["from"], row["to"]) for row in job_event_fks}
+        require(("engine_events", "owner_id", "owner_id") in fk_pairs
+                and ("engine_events", "event_id", "event_id") in fk_pairs,
+                "job_events must bind event_id to its matching owner")
+        require(("transfer_jobs", "owner_id", "owner_id") in fk_pairs
+                and ("transfer_jobs", "job_id", "job_id") in fk_pairs,
+                "job_events must bind job_id to its matching owner")
+
         require(not db.execute("PRAGMA foreign_key_check").fetchall(),
                 "Foreign-key check reported violations")
         require(db.execute("PRAGMA integrity_check").fetchone()[0] == "ok",
