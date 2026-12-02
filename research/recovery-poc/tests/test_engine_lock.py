@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from engine_lock import EngineFileLock, LockTimeout
+from research.recovery_poc.engine_lock import EngineFileLock, LockTimeout
 
 
 def test_lock_excludes_second_owner_and_releases_on_close(tmp_path: Path) -> None:
