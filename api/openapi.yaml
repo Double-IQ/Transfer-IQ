@@ -153,6 +153,29 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '422': { $ref: '#/components/responses/ValidationError' }
+  /operations/{operation_id}:
+    parameters:
+      - name: operation_id
+        in: path
+        required: true
+        schema: { type: string, minLength: 16, maxLength: 128 }
+    get:
+      tags: [Engine]
+      operationId: getOperation
+      summary: Get an asynchronous operation
+      description: |
+        Common owner-scoped polling resource for connection tests, filesystem
+        operations and diagnostic bundle generation. The Location header
+        returned by every asynchronous create request points here. The result
+        object is safe, kind-specific data; secret material and raw credentials
+        are never included.
+      responses:
+        '200':
+          description: Current operation state and kind-specific safe result.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AsyncOperationResponse' }
+        '404': { $ref: '#/components/responses/NotFound' }
   /connections:
     get:
       tags: [Connections]
@@ -299,9 +322,9 @@ paths:
             schema: { $ref: '#/components/schemas/ConnectionTestRequest' }
       responses:
         '202':
-          description: Test job accepted.
+          description: Test job accepted; poll the owner-scoped operation resource.
           headers:
-            Location: { schema: { type: string, format: uri-reference } }
+            Location: { schema: { type: string, format: uri-reference }, required: true }
           content:
             application/json:
               schema: { $ref: '#/components/schemas/AsyncOperationResponse' }
@@ -489,12 +512,16 @@ paths:
             schema: { $ref: '#/components/schemas/FileOperationRequest' }
       responses:
         '202':
-          description: Operation durably queued.
+          description: Operation durably queued; poll the owner-scoped operation resource.
+          headers:
+            Location: { schema: { type: string, format: uri-reference }, required: true }
           content:
             application/json:
               schema: { $ref: '#/components/schemas/AsyncOperationResponse' }
         '422': { $ref: '#/components/responses/ValidationError' }
   /files/operations/{operation_id}:
+    deprecated: true
+    description: Deprecated compatibility alias. New clients must poll GET /operations/{operation_id}.
     parameters:
       - name: operation_id
         in: path
@@ -717,11 +744,15 @@ paths:
       security: [{ sessionCookie: [], csrfHeader: [], idempotencyKey: [] }]
       responses:
         '202':
-          description: Redacted support bundle queued; excludes secrets and database contents by default.
+          description: Redacted support bundle queued; excludes secrets and database contents by default. Poll the owner-scoped operation resource.
+          headers:
+            Location: { schema: { type: string, format: uri-reference }, required: true }
           content:
             application/json:
               schema: { $ref: '#/components/schemas/AsyncOperationResponse' }
   /diagnostics/bundle/{bundle_id}:
+    deprecated: true
+    description: Deprecated compatibility alias. New clients must poll GET /operations/{operation_id}; the operation result contains the authorised short-lived download link.
     parameters:
       - name: bundle_id
         in: path
@@ -753,7 +784,7 @@ components:
     sessionCookie:
       type: apiKey
       in: cookie
-      name: tq_session
+      name: __Host-tq_session
       description: Opaque HttpOnly session cookie; raw token is never returned in JSON.
     csrfHeader:
       type: apiKey
@@ -763,12 +794,34 @@ components:
       type: apiKey
       in: header
       name: Idempotency-Key
+      description: |
+        Required on every state-changing operation whose security requirement
+        includes this scheme. Supply a cryptographically random base64url value
+        containing at least 128 bits of entropy (22 to 128 characters). Scope
+        is owner + HTTP method + canonical route + key. The engine retains the
+        key and request fingerprint for at least 24 hours. A concurrent request
+        with the same key and same fingerprint joins the in-flight operation;
+        a later duplicate replays the original status, response body and
+        Location header without repeating the side effect. Reuse with a
+        different request fingerprint returns 409 IDEMPOTENCY_KEY_REUSED.
+        Secrets are fingerprinted using a keyed digest and are never persisted
+        as plaintext as part of the idempotency record.
   headers:
     SessionCookie:
-      description: Secure session cookie attributes are set by the engine; cookie value is opaque.
+      description: |
+        Uniform cookie profile for both deployments. The cookie is named
+        __Host-tq_session and is HttpOnly, Secure, SameSite=Strict, Path=/,
+        host-only (no Domain attribute), and expires according to the server's
+        idle and absolute session limits. Remote mode requires HTTPS with a
+        valid certificate. Desktop-local mode also requires a trusted HTTPS
+        loopback origin (for example https://localhost) and a locally trusted
+        engine certificate. Plain HTTP loopback is not an authentication
+        fallback; if a trusted secure origin cannot be established, login is
+        unavailable rather than exposing a bearer token to JavaScript.
+        Cookie values are opaque and are never returned in JSON.
       schema: { type: string }
     ETag:
-      description: Opaque resource version validator.
+      description: Strong opaque resource version validator returned on versioned resource reads and updates.
       schema: { type: string }
   parameters:
     Limit:
@@ -783,7 +836,8 @@ components:
       name: If-Match
       in: header
       required: true
-      schema: { type: string, maxLength: 256 }
+      description: Strong ETag returned by the resource GET/representation. A missing precondition is 428; a stale validator returns 412 and no mutation occurs.
+      schema: { type: string, minLength: 1, maxLength: 256 }
     ConnectionId:
       name: connection_id
       in: path
@@ -1312,18 +1366,23 @@ components:
       required: [limit, next_cursor]
     AsyncOperationResponse:
       type: object
+      description: Common operation envelope. result is a kind-specific safe object and is null until available.
       properties:
         data:
           type: object
           properties:
-            id: { type: string }
+            id: { type: string, minLength: 16, maxLength: 128 }
+            kind: { type: string, enum: [connection_test, file_operation, diagnostic_bundle] }
             state: { type: string, enum: [QUEUED, RUNNING, COMPLETED, FAILED, NEEDS_ATTENTION] }
             created_at: { type: string, format: date-time }
             updated_at: { type: string, format: date-time }
+            progress:
+              type: [object, 'null']
+              description: Optional bounded progress snapshot; exact fields depend on operation kind.
             result: { type: [object, 'null'] }
             error: { type: [object, 'null'] }
             download_url: { type: [string, 'null'], format: uri-reference }
-          required: [id, state, created_at, updated_at]
+          required: [id, kind, state, created_at, updated_at]
         meta: { $ref: '#/components/schemas/ResponseMeta' }
       required: [data, meta]
     SettingsPatchRequest:
