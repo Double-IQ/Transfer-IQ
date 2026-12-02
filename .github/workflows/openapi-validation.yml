@@ -4,6 +4,7 @@ on:
   push:
     paths:
       - 'api/openapi.yaml'
+      - 'api/EVENTS.md'
       - 'scripts/validate_security_contract.py'
       - 'tests/security/ACCEPTANCE-PLAN.md'
       - '.github/workflows/openapi-validation.yml'
