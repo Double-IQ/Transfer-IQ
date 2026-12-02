@@ -500,7 +500,7 @@ def test_malformed_or_stale_restore_journal_fails_closed_without_changing_live_p
     assert (root / "active.json").read_bytes() == pointer_before
     # A malformed journal blocks normal active-database resolution, but the
     # prior version remains physically intact and the pointer is unchanged.
-    assert marker(_database_for_version(root, "db-old")) == "old"
+    assert marker(root / "db-old" / "database.sqlite") == "old"
     with pytest.raises(PromotionError):
         active_database(root)
 
