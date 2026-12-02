@@ -295,3 +295,29 @@ def test_interruption_after_version_publish_discards_unactivated_candidate(
     recovered = recover_interrupted_promotion(root)
     assert marker(recovered) == "old"
     assert not (root / "db-two").exists()
+
+
+def test_online_wal_backup_can_be_promoted_as_standalone_database(tmp_path: Path) -> None:
+    source_path = tmp_path / "live.sqlite"
+    backup_path = tmp_path / "verified-backup.sqlite"
+    source = sqlite3.connect(source_path)
+    try:
+        assert source.execute("PRAGMA journal_mode=WAL").fetchone()[0].lower() == "wal"
+        source.execute("PRAGMA wal_autocheckpoint=0")
+        source.execute("CREATE TABLE marker(value TEXT NOT NULL)")
+        source.execute("INSERT INTO marker(value) VALUES ('wal-backed-up')")
+        source.commit()
+
+        backup = sqlite3.connect(backup_path)
+        try:
+            source.backup(backup)
+        finally:
+            backup.close()
+
+        assert marker(backup_path) == "wal-backed-up"
+        promoted = promote_database(tmp_path / "store", "db-wal", backup_path)
+        assert marker(promoted) == "wal-backed-up"
+        assert not Path(str(promoted) + "-wal").exists()
+        assert not Path(str(promoted) + "-shm").exists()
+    finally:
+        source.close()
