@@ -109,6 +109,26 @@ def test_tampered_active_pointer_is_rejected(tmp_path: Path) -> None:
 
 
 
+@pytest.mark.parametrize("pointer", [
+    [],
+    "invalid-pointer",
+    {"version": "db-one"},
+    {"version": "db-one", "sha256": "0" * 64, "unexpected": True},
+    {"version": "db-one", "sha256": "not-a-digest"},
+])
+def test_malformed_active_pointer_fails_closed(
+    tmp_path: Path, pointer,
+) -> None:
+    root = tmp_path / "store"
+    first = tmp_path / "first.sqlite"
+    make_database(first, "old")
+    promote_database(root, "db-one", first)
+    (root / "active.json").write_text(json.dumps(pointer), encoding="utf-8")
+
+    with pytest.raises(PromotionError):
+        active_database(root)
+
+
 @pytest.mark.parametrize(("kill_point", "expected_marker"), [
     ("before", "old"),
     ("after", "new"),
