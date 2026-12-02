@@ -2443,6 +2443,14 @@ Any failure transitions to a typed `NOT_READY` state with a safe operator action
 
 **Design decision still open:** Do not choose a specific OS-lock library, encryption envelope, active-database pointer implementation or platform swap primitive until a small executable cross-platform spike proves lock release on process death, crash-safe promotion, WAL/SHM handling and Windows/macOS/Linux behaviour. This work package defines the contract, not a production implementation.
 
+##### 3B. Executable database-lifecycle spike
+
+An isolated experiment now lives in `research/recovery-poc/`. It contains a candidate OS-held exclusive lock (POSIX `flock`, Windows one-byte `msvcrt.locking`) and tests for bounded contention, lock release after owner-process termination, and SQLite Online Backup API snapshots with WAL enabled. It intentionally excludes production migrations, restore promotion, encryption, credential storage and transfer execution.
+
+A dedicated GitHub Actions workflow, `.github/workflows/recovery-poc.yml`, runs the experiment on Ubuntu, Windows and macOS with Python 3.12. Results must be assessed per operating system; a passing run does not approve a production lock or restore strategy. The next experiments are crash-safe versioned database promotion, WAL/SHM cleanup and restore-journal restart recovery.
+
+**Current evidence status:** source and CI matrix are committed; cross-platform execution results are pending. No lock primitive or database layout is approved for production.
+
 ##### 4. First implementation migration sequence
 
 | Migration | Scope | Compatibility rule |
@@ -2912,7 +2920,7 @@ Transfer-IQ/
 | P2.2 | Common protocol adapter contract | IN PROGRESS | Capability-based logical interface drafted; refine after independent server interoperability evidence |
 | P2.3 | HTTP API routes, schemas and error contract | IN PROGRESS | OpenAPI consistency decisions incorporated; structural/reference validation, static security-contract checks and Redocly semantic lint passed in GitHub Actions run 46848756765. Only remaining lint warning is the intentional WebSocket 101 upgrade lacking a conventional 2xx response; runtime/browser tests and final contract review remain |
 | P2.4 | WebSocket events and reconnect contract | IN PROGRESS | Detailed subprotocol, owner-scoped durable cursor, snapshot barrier, replay/resync, ephemeral progress and backpressure contract documented in api/EVENTS.md; static event-contract guard passes in CI run 46848756765; owner-scoped cursor schema now specified in §2.7A; implement EVT-01–EVT-12 against the engine |
-| P2.5 | Data model and entity relationships | IN PROGRESS | Composite owner-scoped event/job, job/attempt and lease constraints pass isolated SQLite fixtures. Migration ledger uniqueness/checksum-format checks pass CI run 46851271607. Detailed MIG-01–20, BAK-01–12 and RST-01–13 acceptance cases are mapped to the new migration-runner, backup, restore-journal, startup-readiness and worker-fencing component contracts in §2.7B.3A; runtime components and executable recovery tests remain outstanding |
+| P2.5 | Data model and entity relationships | IN PROGRESS | Composite owner-scoped event/job, job/attempt and lease constraints pass isolated SQLite fixtures. Migration ledger uniqueness/checksum-format checks pass CI run 46851271607. Detailed MIG-01–20, BAK-01–12 and RST-01–13 acceptance cases are mapped to the new migration-runner, backup, restore-journal, startup-readiness and worker-fencing component contracts in §2.7B.3A; initial database-lifecycle PoC source and Windows/Linux/macOS CI matrix are committed under research/recovery-poc/; cross-platform results are pending and production migration/restore components remain outstanding |
 | P2.6 | Transfer state machine and legal transitions | IN PROGRESS | API command mapping in §2.5A and worker pause/cancel/finalisation acknowledgement in §2.5B; complete edge-case transition review |
 | P2.7 | Local and remote trust boundaries | RESEARCHING | Phase 1 architecture/security research incorporated; validate with browser and deployment tests |
 | P2.8 | Threat model and component-level controls | IN PROGRESS | Security acceptance test design completed in tests/security/ACCEPTANCE-PLAN.md; static API invariant guard scripts/validate_security_contract.py passes in CI; implement runtime harness and execute against real engine before security gate can pass |
