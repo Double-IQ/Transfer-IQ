@@ -82,3 +82,6 @@ The latest path-hardening increment also treats the database-store root and its 
 
 
 The OS lock acquisition path now closes its open file handle on every unsuccessful exit, including interruption/cancellation during the retry loop. Tests cover KeyboardInterrupt cleanup, timeout cleanup, and reusing the same lock object after a failed attempt. This prevents a descriptor leak when `acquire()` does not return and therefore the caller's context manager cannot run. The changes are committed; fresh cross-platform Actions verification is pending.
+
+
+The restore coordinator now enforces a single monotonic end-to-end timeout budget. Engine-lock acquisition, worker shutdown, external-handle confirmation, local handle quiescence and the coordinator-owned SQLite checkpoint each receive only the time remaining from the original deadline; an expired stage fails closed before promotion. A regression test makes early stages consume the budget and confirms the later stage is not granted a fresh full timeout and the original active database remains selected. The source and test are committed; fresh Ubuntu/Windows/macOS CI verification is pending.
