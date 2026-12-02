@@ -86,7 +86,7 @@ def verify_engine_directory_acl(path: str | Path, principal_sid: str) -> None:
                              ctypes.POINTER(wintypes.LPVOID), ctypes.POINTER(wintypes.LPVOID),
                              ctypes.POINTER(wintypes.LPVOID))
     get_security.restype = wintypes.DWORD
-    result = get_security(target, 1, 0x00000004 | 0x00000010,
+    result = get_security(target, 1, 0x00000004,
                           None, None, None, None, ctypes.byref(descriptor))
     if result:
         raise OSError(result, "GetNamedSecurityInfoW failed")
@@ -96,7 +96,7 @@ def verify_engine_directory_acl(path: str | Path, principal_sid: str) -> None:
                                     ctypes.POINTER(wintypes.LPWSTR), ctypes.POINTER(wintypes.DWORD))
         convert_to_sddl.restype = wintypes.BOOL
         text_ptr = wintypes.LPWSTR()
-        if not convert_to_sddl(descriptor, 1, 0x00000004 | 0x00000010,
+        if not convert_to_sddl(descriptor, 1, 0x00000004,
                                ctypes.byref(text_ptr), None):
             raise ctypes.WinError(ctypes.get_last_error())
         try:
