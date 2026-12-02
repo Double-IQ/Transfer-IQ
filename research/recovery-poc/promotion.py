@@ -234,6 +234,8 @@ def recover_interrupted_promotion(root: str | Path) -> Path:
     if journal_path.exists():
         try:
             journal = json.loads(journal_path.read_text(encoding="utf-8"))
+            if not isinstance(journal, dict) or set(journal) != {"version", "sha256", "phase"}:
+                raise ValueError("restore journal has an unexpected shape")
             version = _validate_version(journal["version"])
             expected = _validate_digest(journal["sha256"])
             phase = journal["phase"]
