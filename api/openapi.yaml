@@ -1238,7 +1238,14 @@ components:
       description: The selection handle is issued only by the engine-native OS directory picker, is short-lived, single-use and owner-bound; clients cannot submit arbitrary absolute paths.
       properties:
         display_name: { type: string, minLength: 1, maxLength: 120 }
-        selection_handle: { type: string, minLength: 43, maxLength: 512, writeOnly: true, description: At least 256 bits of random opaque capability; short-lived, single-use and bound to the owner session. }
+        selection_handle:
+          type: string
+          minLength: 43
+          maxLength: 512
+          writeOnly: true
+          description: >-
+            At least 256 bits of random opaque capability; short-lived,
+            single-use and bound to the owner session.
         permissions:
           type: array
           uniqueItems: true
