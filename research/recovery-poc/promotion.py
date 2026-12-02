@@ -84,7 +84,7 @@ def _atomic_json(path: Path, value: dict) -> None:
             raw_fd = None
             with stream:
                 json.dump(value, stream, sort_keys=True, separators=(",", ":"))
-                stream.write("\\n")
+                stream.write("\n")
                 stream.flush()
                 os.fsync(stream.fileno())
         finally:
