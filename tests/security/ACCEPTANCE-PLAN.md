@@ -233,3 +233,6 @@ The implementation must preserve the following ownership boundaries. These assig
 | API-SEM-05 cookie profiles | AUTH-08–AUTH-09, AUTH-13 |
 
 **Completion rule:** This plan is complete as a design artefact. The security gate remains open until the tests are implemented, executed against the real engine and pass in CI. No implementation or passing security test is implied by the existence of this plan.
+
+
+**Checkpoint-to-swap interruption boundary:** The restore coordinator's PoC now has a deterministic fault-injection seam after its own verified WAL TRUNCATE checkpoint and before promotion. The regression test interrupts there, checks that the old active generation and committed data remain intact, runs journal recovery, and retries successfully. This is controlled interruption evidence only; it does not replace subprocess kill/power-loss tests. The updated cross-platform CI run is pending.
