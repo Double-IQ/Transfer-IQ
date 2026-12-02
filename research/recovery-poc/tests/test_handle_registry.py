@@ -392,3 +392,33 @@ def test_restore_coordinator_refuses_promotion_when_external_handles_remain(tmp_
             timeout=1,
         )
     assert read_marker(active_database(root)) == "old"
+
+
+def test_wal_checkpoint_truncate_waits_for_reader_handle_to_close(tmp_path: Path) -> None:
+    database = tmp_path / "checkpoint.sqlite"
+    make_db(database, "initial")
+    writer = sqlite3.connect(database, timeout=0.1)
+    reader = sqlite3.connect(database, timeout=0.1)
+    try:
+        assert writer.execute("PRAGMA journal_mode=WAL").fetchone()[0].lower() == "wal"
+        writer.execute("PRAGMA wal_autocheckpoint=0")
+        reader.execute("BEGIN")
+        assert reader.execute("SELECT value FROM marker").fetchone()[0] == "initial"
+        writer.execute("INSERT INTO marker VALUES (?)", ("after-reader-snapshot",))
+        writer.commit()
+        blocked = writer.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()
+        assert blocked[0] == 1, f"checkpoint unexpectedly unblocked with reader open: {blocked}"
+        assert reader.execute("SELECT value FROM marker WHERE value='after-reader-snapshot'").fetchone() is None
+        reader.rollback()
+        reader.close()
+        completed = writer.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()
+        assert completed[0] == 0, f"checkpoint remained busy after reader closed: {completed}"
+        assert completed[1] == completed[2]
+    finally:
+        try:
+            reader.close()
+        except sqlite3.Error:
+            pass
+        writer.close()
+    with sqlite3.connect(database) as connection:
+        assert connection.execute("SELECT value FROM marker WHERE value='after-reader-snapshot'").fetchone()
