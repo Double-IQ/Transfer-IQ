@@ -1379,10 +1379,6 @@ components:
         meta: { $ref: '#/components/schemas/ResponseMeta' }
       required: [data, page, meta]
 
-          writeOnly: true
-          description: One-time 256-bit random base64url setup capability issued out of band by the engine; five-minute expiry and atomic single-use consumption.
-      required: [password, setup_proof]
-    LoginRequest:
       type: object
       additionalProperties: false
       properties:
