@@ -146,3 +146,10 @@ This narrows the final-component replacement race for lock and metadata files. I
 Added `windows_paths.py` as a Windows-specific file-opening adapter. It opens the final path component with `FILE_FLAG_OPEN_REPARSE_POINT`, queries `FileAttributeTagInfo` on the returned handle, rejects reparse points and directories, and only then converts the verified handle into a Python file descriptor. The engine lock and recovery metadata reader now use this adapter on Windows; POSIX retains its existing `O_NOFOLLOW` open path. Windows-only tests cover opening a regular file, rejecting a directory, and rejecting a final-component symlink when the runner permits symlink creation.
 
 This narrows the final-component replacement race for lock and metadata files. It does **not** make the entire path chain race-proof: ancestor directory junctions and hostile concurrent modification still require a private ACL-controlled engine root and a fuller handle-relative directory traversal strategy. The adapter needs execution on the Windows CI runner before it can be considered validated. No claim of complete Windows path security is made.
+
+
+### Windows ancestor-directory screening
+
+The Windows adapter now walks the absolute path's parent components from the volume/share root, opens each directory with `FILE_FLAG_OPEN_REPARSE_POINT`, checks its handle attributes, and retains those handles without `FILE_SHARE_DELETE` while opening the final file. This detects junctions/reparse points in ancestor components and makes ordinary rename/replacement of already-opened parent directories harder during the operation. A Windows-only junction regression test was added.
+
+This remains defence in depth, **not** a fully race-free handle-relative traversal: the path is still resolved by Win32 for each open, and an attacker with sufficient control over ancestors may race the walk. The engine data root must be created with restrictive ACLs owned by the engine identity, and production should use a properly handle-relative/native traversal strategy before claiming protection against a hostile local user. Windows CI execution is still required.
