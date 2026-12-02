@@ -3114,3 +3114,6 @@ The latest recovery-PoC increment hardens SQLite path handling: read-only valida
 
 
 The process-local SQLite handle registry now decrements its active-handle count and notifies quiescence waiters in a nested `finally` block, even if `sqlite3.Connection.close()` raises. Without this, a close error could strand the registry's count and cause restore quiescence to time out indefinitely. A regression test injects a close failure, confirms accounting returns to zero, and verifies quiescence can subsequently be entered. Implementation and test are committed; fresh cross-platform CI is pending.
+
+
+The engine-lock opener now uses a low-level file descriptor, requests `O_NOFOLLOW` where the platform provides it, and verifies the opened object is a regular file before attempting the OS lock. This prevents a symlinked lock path from redirecting the lock to an unrelated file on supporting platforms and rejects non-regular lock targets. Regression tests cover symlink preservation on POSIX and non-regular paths. Windows does not expose the same `O_NOFOLLOW` flag through this Python path, so the engine lock directory must remain private to the engine identity and Windows-specific reparse-point handling remains a platform gate. Changes are committed; fresh cross-platform CI is pending. 
