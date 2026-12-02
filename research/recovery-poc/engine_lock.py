@@ -93,8 +93,11 @@ class EngineFileLock:
             else:
                 fcntl.flock(self._file.fileno(), fcntl.LOCK_UN)
         finally:
-            self._file.close()
-            self._file = None
+            # Clear ownership even if closing the underlying descriptor raises.
+            try:
+                self._file.close()
+            finally:
+                self._file = None
 
     def __enter__(self) -> Self:
         return self.acquire()
