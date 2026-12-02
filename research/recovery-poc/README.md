@@ -20,7 +20,7 @@ This experiment deliberately does not implement migrations, credentials, transfe
 - SQLite backup API captures committed data in WAL mode.
 - The backup can be reopened independently and passes integrity and foreign-key checks.
 - Versioned database directories are selected through a same-directory atomic JSON pointer replacement.
-- Injected interruption before pointer replacement retains the old database; interruption after replacement recovers the new database.
+- Injected interruption before pointer replacement retains the old database; interruption after replacement recovers the new database.\n- Candidate identity is journalled before the verified version directory is published; recovery discards a digest-matching candidate that was published but never activated.\n- A SQLite Online Backup API snapshot taken from a WAL-mode source can be promoted as a standalone database without carrying source WAL/SHM sidecars.
 - Candidates are copied into unique staging directories, verified, and renamed into immutable version directories before pointer publication.\n- Recovery removes orphaned staging directories only after verifying the active database.\n- Killing a child process during candidate copying leaves the old active database recoverable; startup removes the abandoned partial staging directory.\n- Corrupt candidates, malformed version identifiers, invalid journal digests and active-pointer digest tampering are rejected.
 
 ## Run
