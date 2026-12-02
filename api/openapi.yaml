@@ -109,6 +109,7 @@ paths:
       operationId: getSession
       summary: Get the current owner session
       responses:
+        '403': { $ref: '#/components/responses/Forbidden' }
         '200':
           description: Safe session and owner metadata.
           content:
@@ -170,6 +171,8 @@ paths:
         object is safe, kind-specific data; secret material and raw credentials
         are never included.
       responses:
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '200':
           description: Current operation state and kind-specific safe result.
           content:
@@ -183,6 +186,8 @@ paths:
       summary: List connection profiles
       parameters: [{ $ref: '#/components/parameters/Limit' }, { $ref: '#/components/parameters/Cursor' }]
       responses:
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '200':
           description: Owner-scoped connection profiles.
           content:
@@ -220,6 +225,8 @@ paths:
                   username: transfer-user
                   trust: { host_key_policy: known_hosts }
       responses:
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '201':
           description: Non-secret profile created. Add credentials through the dedicated credential endpoint.
           content:
@@ -234,6 +241,8 @@ paths:
       operationId: getConnection
       summary: Get a connection profile
       responses:
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '200':
           description: Safe connection profile.
           content:
@@ -254,6 +263,8 @@ paths:
           application/json:
             schema: { $ref: '#/components/schemas/ConnectionPatchRequest' }
       responses:
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '200':
           description: Updated profile.
           content:
@@ -268,6 +279,8 @@ paths:
       security: [{ sessionCookie: [], csrfHeader: [] }]
       parameters: [{ $ref: '#/components/parameters/IfMatch' }]
       responses:
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '204': { description: Connection disabled or safely removed. }
         '409': { $ref: '#/components/responses/Conflict' }
   /connections/{connection_id}/credential:
@@ -291,6 +304,8 @@ paths:
           application/json:
             schema: { $ref: '#/components/schemas/CredentialReplaceRequest' }
       responses:
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '200':
           description: Credential replacement result without secret material.
           content:
@@ -304,6 +319,8 @@ paths:
       summary: Remove connection credentials
       security: [{ sessionCookie: [], csrfHeader: [] }]
       responses:
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '204': { description: Credential retired after active-use checks. }
         '409': { $ref: '#/components/responses/Conflict' }
   /connections/{connection_id}/test:
@@ -321,6 +338,8 @@ paths:
           application/json:
             schema: { $ref: '#/components/schemas/ConnectionTestRequest' }
       responses:
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '202':
           description: Test job accepted; poll the owner-scoped operation resource.
           headers:
@@ -336,6 +355,8 @@ paths:
       operationId: getConnectionTrust
       summary: Get connection trust details
       responses:
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '200':
           description: Safe host-trust summary.
           content:
@@ -354,6 +375,8 @@ paths:
           application/json:
             schema: { $ref: '#/components/schemas/SshHostKeyTrustRequest' }
       responses:
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '201': { description: SSH host key explicitly trusted and audited. }
         '409': { $ref: '#/components/responses/Conflict' }
         '422': { $ref: '#/components/responses/ValidationError' }
@@ -370,6 +393,8 @@ paths:
       summary: Remove SSH host-key trust
       security: [{ sessionCookie: [], csrfHeader: [] }]
       responses:
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '204': { description: Host-key trust removed and audited. }
         '404': { $ref: '#/components/responses/NotFound' }
   /files/roots/selection:
@@ -386,6 +411,7 @@ paths:
       x-transferiq-access: local-engine-interactive-owner-session
       security: [{ sessionCookie: [], csrfHeader: [], idempotencyKey: [] }]
       responses:
+        '401': { $ref: '#/components/responses/Unauthorized' }
         '200':
           description: Directory selected; handle can be exchanged once for a registered root.
           content:
@@ -399,6 +425,8 @@ paths:
       operationId: listFilesystemRoots
       summary: List registered filesystem roots
       responses:
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '200':
           description: Registered roots without revealing resolved absolute paths.
           content:
@@ -426,6 +454,7 @@ paths:
           application/json:
             schema: { $ref: '#/components/schemas/RootCreateRequest' }
       responses:
+        '401': { $ref: '#/components/responses/Unauthorized' }
         '201':
           description: Root registered after trusted OS-side selection.
           content:
@@ -448,6 +477,8 @@ paths:
           application/json:
             schema: { $ref: '#/components/schemas/RootPatchRequest' }
       responses:
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '200':
           description: Updated root metadata.
           content:
@@ -462,6 +493,8 @@ paths:
       security: [{ sessionCookie: [], csrfHeader: [] }]
       description: Root disablement is limited to the desktop-local engine and a server-verified local-pairing owner session; loopback or Origin checks are supplementary, never authentication.
       responses:
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '204': { description: Root disabled or removed after reference checks. }
         '409': { $ref: '#/components/responses/Conflict' }
   /files/local/{root_id}:
@@ -475,6 +508,7 @@ paths:
         - { $ref: '#/components/parameters/Limit' }
         - { $ref: '#/components/parameters/Cursor' }
       responses:
+        '401': { $ref: '#/components/responses/Unauthorized' }
         '200':
           description: Bounded directory listing under the authorised root.
           content:
@@ -492,6 +526,8 @@ paths:
         - { $ref: '#/components/parameters/Limit' }
         - { $ref: '#/components/parameters/Cursor' }
       responses:
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '200':
           description: Bounded remote directory listing.
           content:
@@ -511,6 +547,8 @@ paths:
           application/json:
             schema: { $ref: '#/components/schemas/FileOperationRequest' }
       responses:
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '202':
           description: Operation durably queued; poll the owner-scoped operation resource.
           headers:
@@ -532,6 +570,8 @@ paths:
       operationId: getFileOperation
       summary: Get a filesystem operation
       responses:
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '200':
           description: File operation status and safe result.
           content:
@@ -562,6 +602,8 @@ paths:
           in: query
           schema: { type: string, format: date-time }
       responses:
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '200':
           description: Owner-scoped transfer page.
           content:
@@ -588,6 +630,8 @@ paths:
                   conflict_policy: ask
                   verification: { mode: checksum }
       responses:
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '202':
           description: Durable transfer job created or replayed.
           headers:
@@ -604,6 +648,8 @@ paths:
       operationId: getTransfer
       summary: Get a transfer job
       responses:
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '200':
           description: Current safe transfer snapshot.
           headers:
@@ -637,6 +683,8 @@ paths:
                 summary: Resolve a destination conflict after explicit user choice
                 value: { expected_state_version: 9, resolution: rename }
       responses:
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '202':
           description: Command durably accepted; worker completion is asynchronous.
           content:
@@ -652,6 +700,8 @@ paths:
       summary: List transfer attempts
       parameters: [{ $ref: '#/components/parameters/Limit' }, { $ref: '#/components/parameters/Cursor' }]
       responses:
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '200':
           description: Bounded attempt history with redacted failure details.
           content:
@@ -665,6 +715,8 @@ paths:
       summary: List transfer events
       parameters: [{ $ref: '#/components/parameters/Limit' }, { $ref: '#/components/parameters/Cursor' }]
       responses:
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '200':
           description: Ordered retained job events.
           content:
@@ -677,6 +729,8 @@ paths:
       operationId: getSettings
       summary: Get owner settings
       responses:
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '200':
           description: Allow-listed owner preferences only.
           content:
@@ -694,6 +748,8 @@ paths:
           application/json:
             schema: { $ref: '#/components/schemas/SettingsPatchRequest' }
       responses:
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '200':
           description: Updated preferences and new version.
           content:
@@ -719,6 +775,8 @@ paths:
       operationId: getEngineStatus
       summary: Get engine status
       responses:
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '200':
           description: Safe engine version, capacity and storage summary.
           content:
@@ -731,6 +789,8 @@ paths:
       summary: List diagnostic records
       parameters: [{ $ref: '#/components/parameters/Limit' }, { $ref: '#/components/parameters/Cursor' }]
       responses:
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '200':
           description: Bounded redacted diagnostic records.
           content:
@@ -743,6 +803,8 @@ paths:
       summary: Create a diagnostic support bundle
       security: [{ sessionCookie: [], csrfHeader: [], idempotencyKey: [] }]
       responses:
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '202':
           description: Redacted support bundle queued; excludes secrets and database contents by default. Poll the owner-scoped operation resource.
           headers:
@@ -763,6 +825,8 @@ paths:
       operationId: getDiagnosticBundle
       summary: Get a diagnostic support bundle
       responses:
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '200':
           description: Bundle state and authorised short-lived download link when ready.
           content:
@@ -777,6 +841,7 @@ paths:
       description: WebSocket upgrade endpoint; authenticate with the same-origin session. Never put session tokens in query parameters.
       x-transferiq-protocol: websocket
       responses:
+        '403': { $ref: '#/components/responses/Forbidden' }
         '101': { description: WebSocket protocol upgrade. }
         '401': { $ref: '#/components/responses/Unauthorized' }
 components:
