@@ -522,16 +522,20 @@ def test_restore_journal_recovers_after_pointer_swap_before_complete_with_wal_si
     connection.execute("PRAGMA wal_autocheckpoint=0")
     connection.execute("INSERT INTO marker VALUES ('old-version-wal-commit')")
     connection.commit()
-    connection.close()
+    wal_path = Path(str(old_path) + "-wal")
+    assert wal_path.exists() and wal_path.stat().st_size > 0
 
-    with pytest.raises(RuntimeError, match="after active pointer swap"):
-        promote_database(root, "db-new", new_source, interrupt_at="after_pointer")
+    try:
+        with pytest.raises(RuntimeError, match="after active pointer swap"):
+            promote_database(root, "db-new", new_source, interrupt_at="after_pointer")
 
-    new_path = recover_interrupted_promotion(root)
-    assert new_path == active_database(root)
-    assert read_marker(new_path) == "new"
-    # The retired DB and its sidecars are not independently deleted by recovery.
-    with sqlite3.connect(old_path) as connection:
+        new_path = recover_interrupted_promotion(root)
+        assert new_path == active_database(root)
+        assert read_marker(new_path) == "new"
+        # Recovery does not unlink the retired DB's WAL/SHM while its handle is open.
+        assert wal_path.exists()
         assert connection.execute(
             "SELECT value FROM marker WHERE value='old-version-wal-commit'"
         ).fetchone()
+    finally:
+        connection.close()
