@@ -1848,7 +1848,7 @@ The table list below is the v1 logical baseline. Exact SQL types, ID lengths and
 |---|---|---|
 | `schema_migrations` | `version` PK, `applied_at`, `checksum` | Ordered migration ledger; reject checksum mismatch or a database newer than the engine |
 | `engine_metadata` | `key` PK, `value`, `updated_at` | Engine instance/deployment metadata and recovery markers; no secrets |
-| `owners` | `owner_id` PK, `password_hash`, `created_at`, `updated_at`, `version` | Single owner identity; store only a slow password hash and account lifecycle metadata |
+| `owners` | `owner_id` PK, `password_hash`, `created_at`, `updated_at`, `version`, `event_sequence` | Single owner identity; store only a slow password hash and account lifecycle metadata plus the last committed durable event sequence |
 | `sessions` | `session_id` PK, `owner_id` FK, `token_hash` UNIQUE, `created_at`, `last_seen_at`, `idle_expires_at`, `absolute_expires_at`, `revoked_at`, `rotated_from_session_id` | Session lifecycle; never store raw cookie/bearer tokens |
 | `connection_profiles` | `connection_id` PK, `owner_id` FK, `name`, `protocol`, `host`, `port`, `username`, `credential_ref`, `host_trust_ref`, `settings_json`, `created_at`, `updated_at`, `version`, `deleted_at` | Non-secret FTP/explicit-FTPS/SFTP settings; secrets and SSH trust material live in their dedicated providers |
 | `filesystem_roots` | `root_id` PK, `owner_id` FK, `display_name`, `engine_path_ref`, `permissions`, `created_at`, `updated_at`, `version`, `disabled_at` | Registered local roots; sensitive resolved OS paths are engine-controlled and must not be exposed unnecessarily |
@@ -1857,15 +1857,17 @@ The table list below is the v1 logical baseline. Exact SQL types, ID lengths and
 | `worker_leases` | `lease_id` PK, `job_id` FK, `attempt_id` FK, `worker_id`, `generation`, `token_hash`, `issued_at`, `expires_at`, `last_heartbeat_at`, `released_at`, `revoked_at`, `release_reason` | Lease/fencing history; raw token exists only in protected worker IPC memory; at most one current lease per job |
 | `transfer_checkpoints` | `checkpoint_id` PK, `job_id` FK, `attempt_id` FK, `lease_id` FK, `sequence`, `confirmed_offset`, `source_identity_json`, `staging_identity_json`, `resume_capability`, `created_at` | Append-only safe recovery points; checkpoint is evidence, not an unconditional promise that a remote server supports resume |
 | `job_commands` | `command_id` PK, `job_id` FK, `owner_id` FK, `command_type`, `idempotency_key`, `expected_state_version`, `status`, `requested_at`, `acknowledged_at`, `result_code`, `result_detail_redacted` | Durable pause/resume/cancel/retry/conflict commands; unique idempotency key within owner/operation scope |
-| `engine_events` | `event_id` PK, `owner_id` FK, `stream_sequence`, `schema_version`, `event_type`, `resource_type`, `resource_id`, `resource_version`, `payload_json`, `occurred_at`, `created_at` | Canonical durable owner-scoped event log. Unique (`owner_id`, `stream_sequence`); sequence is allocated transactionally and remains monotonic across engine restarts. Cursor is an opaque encoding of this sequence and owner scope. |
+| `engine_events` | `event_id` PK, `owner_id` FK, `stream_sequence`, `schema_version`, `event_type`, `resource_type`, `resource_id`, `resource_version`, `payload_json`, `occurred_at`, `created_at` | Canonical durable owner-scoped event log. Unique (`owner_id`, `stream_sequence`); sequence is allocated transactionally from `owners.event_sequence` and remains monotonic across engine restarts. Cursor is an opaque, owner-bound encoding of this sequence. |
 | `job_events` | `event_id` PK/FK to `engine_events`, `job_id` FK, `attempt_id` nullable FK, `job_sequence` | Transfer-specific ordered index over canonical engine events; unique (`job_id`, `job_sequence`). Event payload is not duplicated. |
-| `event_outbox` | `outbox_id` PK, `event_id` UNIQUE FK to `engine_events`, `published_at`, `attempt_count`, `next_attempt_at` | Transactional publication queue; durable event and resource state commit together, publisher retries without losing committed state. Retain published outbox/event records for the configured replay-history window. |
+| `event_outbox` | `outbox_id` PK, `event_id` UNIQUE FK to `engine_events`, `published_at`, `attempt_count`, `next_attempt_at` | Transactional publication queue; durable event and resource state commit together, publisher retries without losing committed state. Retain engine event-log rows for the replay-history window; published queue rows may be retired after acknowledgement. |
 | `api_idempotency` | `owner_id` FK, `scope`, `idempotency_key`, `request_hash`, `response_status`, `response_body`, `resource_id`, `created_at`, `expires_at` | Prevent duplicate create/command effects after client retries; reject key reuse with a different request hash |
 | `audit_events` | `audit_id` PK, `owner_id` nullable FK, `actor_type`, `action`, `resource_type`, `resource_id`, `outcome`, `redacted_detail_json`, `created_at` | Security-sensitive actions and administrative changes; append-only to application roles |
 | `owner_settings` | `owner_id` FK, `setting_key`, `value_json`, `updated_at`, `version` | Owner preferences; allowlisted keys and validated values only |
 | `engine_settings` | `setting_key` PK, `value_json`, `updated_at`, `version` | Deployment/operational settings distinct from owner preferences; secrets excluded |
 
 **Durable event cursor allocation:** Within the same short SQLite write transaction as a resource state/version change, increment the owner's stream sequence in engine metadata, insert the canonical engine_events row and its event_outbox row, and update the resource. A rollback must leave no visible event or sequence gap. The publisher reads committed outbox rows only. The owner-scoped cursor remains stable across restarts; retention cleanup advances a recorded replay floor so clients with older cursors receive a full snapshot resynchronization. Progress-only events are ephemeral and are not inserted into engine_events.
+
+**Event transaction rule:** Begin a short SQLite write transaction, increment owners.event_sequence for the authenticated owner, read the new value, update the resource state/version, insert engine_events with that stream_sequence, insert job_events when the event belongs to a transfer, and insert event_outbox. Commit all of these together. Any failure rolls back the sequence increment and every associated write. The durable cursor is derived from the owner scope and committed stream_sequence; the API returns an opaque owner-bound cursor, not the raw database key.
 
 **Nullable endpoint rule:** each source/destination endpoint must have exactly one valid representation for its kind: local endpoint references a registered root and relative path; remote endpoint references a connection and remote path. Enforce this in application validation and, where practical, SQLite CHECK constraints. Do not permit both or neither. The same endpoint may not be inferred from an untrusted absolute path.
 
@@ -1986,7 +1988,8 @@ CREATE TABLE owners (
     password_hash       TEXT NOT NULL,
     created_at          INTEGER NOT NULL CHECK (created_at > 0),
     updated_at          INTEGER NOT NULL CHECK (updated_at >= created_at),
-    version             INTEGER NOT NULL DEFAULT 1 CHECK (version > 0)
+    version             INTEGER NOT NULL DEFAULT 1 CHECK (version > 0),
+    event_sequence      INTEGER NOT NULL DEFAULT 0 CHECK (event_sequence >= 0)
 );
 
 CREATE TABLE sessions (
@@ -2223,26 +2226,46 @@ CREATE TABLE job_commands (
 CREATE INDEX idx_commands_job_requested
     ON job_commands(job_id, requested_at DESC);
 
-CREATE TABLE job_events (
+CREATE TABLE engine_events (
     event_id            TEXT PRIMARY KEY,
-    job_id              TEXT NOT NULL REFERENCES transfer_jobs(job_id) ON DELETE RESTRICT,
-    attempt_id          TEXT REFERENCES transfer_attempts(attempt_id) ON DELETE RESTRICT,
-    sequence            INTEGER NOT NULL CHECK (sequence > 0),
+    owner_id            TEXT NOT NULL REFERENCES owners(owner_id) ON DELETE RESTRICT,
+    stream_sequence     INTEGER NOT NULL CHECK (stream_sequence > 0),
+    schema_version      INTEGER NOT NULL DEFAULT 1 CHECK (schema_version > 0),
     event_type          TEXT NOT NULL,
-    payload_version     INTEGER NOT NULL DEFAULT 1 CHECK (payload_version > 0),
+    resource_type       TEXT,
+    resource_id         TEXT,
+    resource_version    INTEGER,
     payload_json        TEXT NOT NULL
                         CHECK (json_valid(payload_json) AND json_type(payload_json) = 'object'),
+    occurred_at         INTEGER NOT NULL CHECK (occurred_at > 0),
     created_at          INTEGER NOT NULL CHECK (created_at > 0),
-    UNIQUE(job_id, sequence),
+    UNIQUE(owner_id, stream_sequence),
+    CHECK (
+        (resource_type IS NULL AND resource_id IS NULL AND resource_version IS NULL)
+        OR
+        (resource_type IS NOT NULL AND resource_id IS NOT NULL AND resource_version > 0)
+    )
+);
+CREATE INDEX idx_engine_events_stream
+    ON engine_events(owner_id, stream_sequence);
+CREATE INDEX idx_engine_events_resource
+    ON engine_events(owner_id, resource_type, resource_id, resource_version);
+
+CREATE TABLE job_events (
+    event_id            TEXT PRIMARY KEY REFERENCES engine_events(event_id) ON DELETE RESTRICT,
+    job_id              TEXT NOT NULL REFERENCES transfer_jobs(job_id) ON DELETE RESTRICT,
+    attempt_id          TEXT REFERENCES transfer_attempts(attempt_id) ON DELETE RESTRICT,
+    job_sequence        INTEGER NOT NULL CHECK (job_sequence > 0),
+    UNIQUE(job_id, job_sequence),
     FOREIGN KEY (job_id, attempt_id)
         REFERENCES transfer_attempts(job_id, attempt_id) ON DELETE RESTRICT
 );
-CREATE INDEX idx_events_created
-    ON job_events(created_at, event_id);
+CREATE INDEX idx_job_events_job_sequence
+    ON job_events(job_id, job_sequence);
 
 CREATE TABLE event_outbox (
     outbox_id           TEXT PRIMARY KEY,
-    event_id            TEXT NOT NULL UNIQUE REFERENCES job_events(event_id) ON DELETE RESTRICT,
+    event_id            TEXT NOT NULL UNIQUE REFERENCES engine_events(event_id) ON DELETE RESTRICT,
     published_at        INTEGER,
     attempt_count       INTEGER NOT NULL DEFAULT 0 CHECK (attempt_count >= 0),
     next_attempt_at     INTEGER,
