@@ -6,7 +6,6 @@ executable migration to match its fenced SQL block exactly, then validates
 the DDL and durable event-sequence transaction in an isolated in-memory DB.
 """
 from pathlib import Path
-import re
 import sqlite3
 import sys
 
@@ -28,13 +27,14 @@ def require(condition: bool, message: str) -> None:
 
 def read_master_ddl() -> str:
     text = README.read_text(encoding="utf-8")
-    match = re.search(
-        r"##### 1\. Baseline migration: core schema\s+\x60\x60\x60sql\n(.*?)\n\x60\x60\x60",
-        text,
-        flags=re.DOTALL,
-    )
-    require(match is not None, "Could not find baseline SQL block in README")
-    return match.group(1).strip() + "\n"
+    heading = text.find("##### 1. Baseline migration: core schema")
+    require(heading >= 0, "Could not find baseline migration heading in README")
+    fence_start = text.find("```sql", heading)
+    require(fence_start >= 0, "Could not find baseline SQL fence in README")
+    content_start = fence_start + len("```sql")
+    fence_end = text.find("```", content_start)
+    require(fence_end >= 0, "Could not find end of baseline SQL fence in README")
+    return text[content_start:fence_end].strip() + "\n"
 
 
 def main() -> None:
