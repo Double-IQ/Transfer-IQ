@@ -1,8 +1,11 @@
 from __future__ import annotations
 
 import json
+import os
 import sqlite3
+import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -103,3 +106,95 @@ def test_tampered_active_pointer_is_rejected(tmp_path: Path) -> None:
 
     with pytest.raises(PromotionError, match="digest mismatch"):
         active_database(root)
+
+
+
+@pytest.mark.parametrize(("kill_point", "expected_marker"), [
+    ("before", "old"),
+    ("after", "new"),
+])
+def test_killed_process_during_pointer_swap_recovers_consistently(
+    tmp_path: Path, kill_point: str, expected_marker: str
+) -> None:
+    root = tmp_path / "store"
+    first = tmp_path / "first.sqlite"
+    second = tmp_path / "second.sqlite"
+    make_database(first, "old")
+    make_database(second, "new")
+    promote_database(root, "db-one", first)
+
+    signal = tmp_path / "ready"
+    child_code = """
+import sys, time
+from pathlib import Path
+import promotion
+
+root, candidate, signal, point = map(Path, sys.argv[1:4]) + (sys.argv[4],)
+original = promotion._atomic_json
+
+def intercepted(path, value):
+    if Path(path).name == "active.json":
+        if point == "after":
+            original(path, value)
+        signal.write_text("ready", encoding="utf-8")
+        while True:
+            time.sleep(1)
+    original(path, value)
+
+promotion._atomic_json = intercepted
+promotion.promote_database(root, "db-two", candidate)
+"""
+    # Avoid relying on tuple unpacking tricks in the child: explicit argv parsing.
+    child_code = """
+import sys, time
+from pathlib import Path
+import promotion
+root = Path(sys.argv[1])
+candidate = Path(sys.argv[2])
+signal = Path(sys.argv[3])
+point = sys.argv[4]
+original = promotion._atomic_json
+
+def intercepted(path, value):
+    if Path(path).name == "active.json":
+        if point == "after":
+            original(path, value)
+        signal.write_text("ready", encoding="utf-8")
+        while True:
+            time.sleep(1)
+    original(path, value)
+
+promotion._atomic_json = intercepted
+promotion.promote_database(root, "db-two", candidate)
+"""
+    env = os.environ.copy()
+    source_root = Path(__file__).resolve().parents[1]
+    env["PYTHONPATH"] = str(source_root) + os.pathsep + env.get("PYTHONPATH", "")
+    child = subprocess.Popen(
+        [sys.executable, "-c", child_code, str(root), str(second), str(signal), kill_point],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        env=env,
+    )
+    try:
+        deadline = time.monotonic() + 15
+        while not signal.exists() and time.monotonic() < deadline:
+            if child.poll() is not None:
+                stdout, stderr = child.communicate()
+                pytest.fail(f"child exited before swap hook: {stdout} {stderr}")
+            time.sleep(0.05)
+        assert signal.exists(), "child did not reach the pointer-swap hook"
+        child.kill()
+        child.wait(timeout=10)
+    finally:
+        if child.poll() is None:
+            child.kill()
+            child.wait(timeout=10)
+        if child.stdout:
+            child.stdout.close()
+        if child.stderr:
+            child.stderr.close()
+
+    recovered = recover_interrupted_promotion(root)
+    assert marker(recovered) == expected_marker
