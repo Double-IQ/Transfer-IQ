@@ -173,6 +173,27 @@ These cases define the required runtime test suite for the migration runner and 
 
 **Data-preservation invariant:** At every failure point, there must be at least one explicitly identified recoverable state: the unchanged live database, a fully committed migrated database plus verified pre-upgrade backup, or a fully verified restored database. Never delete the last verified backup or replace a live database with an unverified candidate. Do not retry non-idempotent filesystem/remote transfer finalisation merely because database restoration succeeded.
 
+## 7A. Runtime component-to-test ownership
+
+The implementation must preserve the following ownership boundaries. These assignments prevent a test from passing merely because another component happened to mask a failure.
+
+| Runtime component | Primary acceptance coverage | Required observable evidence |
+|---|---|---|
+| MigrationManifest | MIG-01–05 | Exact shipped bytes, allowlisted path, manifest/ledger comparison and typed failure |
+| MigrationLock | MIG-06–08 | Cross-process exclusion, bounded timeout, OS lock release after process death; no age-based lock stealing |
+| DatabaseConnectionFactory | MIG-02, MIG-09–20; BAK-01–02 | Per-connection foreign-key/busy-timeout settings, journal policy, connection closure and transaction behaviour |
+| MigrationRunner | MIG-09–20 | DDL and ledger atomicity, postconditions, integrity/FK checks, fail-closed startup and preserved pre-upgrade backup |
+| BackupCoordinator | BAK-01–12 | Consistent online snapshot, independent validation, digest/encryption verification, atomic promotion and retention invariant |
+| RestoreCoordinator + journal | RST-01–08 | Durable state transitions, crash restart at every checkpoint, candidate verification, swap/rollback and preservation of prior recovery point |
+| Secret-provider recovery | RST-09–11 | Provider identity/key mismatch detection, no silent credential substitution, explicit repair state |
+| WorkerSupervisor | RST-10, RST-12; worker lease tests | Old lease/message rejection, generation fencing, no duplicate finalisation and safe worker stop/start |
+| StartupOrchestrator | MIG-20, BAK-12, RST-12–13 | Readiness remains false through every incomplete stage; workers start only after reconciliation |
+| Diagnostics adapter | All injected failure groups | Operation IDs and typed categories present; secrets, tokens, private keys and unrestricted paths absent |
+
+**Cross-platform adapter gates:** Before selecting a lock or database-promotion library, run the same process-kill, lock-release, open-handle, WAL/SHM and atomic-promotion scenarios on supported Windows, Linux and macOS versions. A passing Linux-only test does not approve a cross-platform implementation. Record filesystem type and same-volume assumptions for each run.
+
+**Test implementation rule:** Keep fault injection at explicit component seams (lock provider, migration statement executor, backup filesystem, encryption/key provider, database opener, promotion adapter, clock and worker supervisor). Do not monkeypatch arbitrary internals in a way that bypasses the actual transaction or filesystem boundary.
+
 ## 8. Test execution and release gates
 
 ### CI layers
