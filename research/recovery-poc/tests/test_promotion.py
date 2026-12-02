@@ -631,3 +631,52 @@ def test_recovery_metadata_reader_rejects_fifo_without_blocking(tmp_path: Path) 
     os.mkfifo(root / "active.json")
     with pytest.raises(PromotionError, match="missing or invalid"):
         _read_metadata_json(root, "active.json", "active database pointer")
+
+
+@pytest.mark.parametrize("failure_point", ["serialize", "file_fsync"])
+def test_atomic_metadata_write_failure_preserves_previous_file_and_cleans_temp(
+    tmp_path: Path, monkeypatch, failure_point: str,
+) -> None:
+    import promotion
+
+    destination = tmp_path / "active.json"
+    original = {"version": "db-old", "sha256": "a" * 64}
+    destination.write_text(json.dumps(original), encoding="utf-8")
+
+    if failure_point == "serialize":
+        def fail_dump(*args, **kwargs):
+            raise OSError("injected serialization failure")
+        monkeypatch.setattr(promotion.json, "dump", fail_dump)
+    else:
+        def fail_fsync(fd):
+            raise OSError("injected temporary-file fsync failure")
+        monkeypatch.setattr(promotion.os, "fsync", fail_fsync)
+
+    with pytest.raises(OSError):
+        promotion._atomic_json(
+            destination, {"version": "db-new", "sha256": "b" * 64},
+        )
+
+    assert json.loads(destination.read_text(encoding="utf-8")) == original
+    assert list(tmp_path.glob(".pending-*")) == []
+
+
+def test_atomic_metadata_write_closes_raw_descriptor_if_fdopen_fails(
+    tmp_path: Path, monkeypatch,
+) -> None:
+    import promotion
+
+    destination = tmp_path / "active.json"
+    captured = {}
+
+    def fail_fdopen(fd, *args, **kwargs):
+        captured["fd"] = fd
+        raise OSError("injected fdopen failure")
+
+    monkeypatch.setattr(promotion.os, "fdopen", fail_fdopen)
+    with pytest.raises(OSError, match="fdopen failure"):
+        promotion._atomic_json(destination, {"version": "db-one", "sha256": "a" * 64})
+
+    with pytest.raises(OSError):
+        os.fstat(captured["fd"])
+    assert list(tmp_path.glob(".pending-*")) == []
