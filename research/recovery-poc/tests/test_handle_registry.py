@@ -98,3 +98,102 @@ def test_quiescence_waits_for_handle_close_and_blocks_new_handles(tmp_path: Path
     waiter.join(2)
     assert not worker.is_alive() and not waiter.is_alive()
     assert outcome == ["quiesced"]
+
+
+def _start_sqlite_worker(database: Path, ready: Path, shutdown: Path, code: str):
+    import os
+    import subprocess
+    import sys
+    env = os.environ.copy()
+    return subprocess.Popen(
+        [sys.executable, "-c", code, str(database), str(ready), str(shutdown)],
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env,
+    )
+
+def _wait_for_file(path: Path, process, timeout: float = 10) -> None:
+    deadline = time.monotonic() + timeout
+    while not path.exists() and time.monotonic() < deadline:
+        if process.poll() is not None:
+            stdout, stderr = process.communicate()
+            pytest.fail(f"SQLite worker exited early: {stdout} {stderr}")
+        time.sleep(0.025)
+    assert path.exists(), "SQLite worker did not reach its synchronization point"
+
+def test_separate_worker_process_can_write_to_retired_database_after_pointer_switch(tmp_path: Path) -> None:
+    root, old_source, new_source = tmp_path / "store", tmp_path / "old.sqlite", tmp_path / "new.sqlite"
+    make_db(old_source, "old")
+    make_db(new_source, "new")
+    promote_database(root, "db-old", old_source)
+    old_path = active_database(root)
+    ready, shutdown = tmp_path / "worker-ready", tmp_path / "worker-stop"
+    worker_code = """
+import sqlite3, sys, time
+from pathlib import Path
+database, ready, shutdown = map(Path, sys.argv[1:4])
+connection = sqlite3.connect(database)
+connection.execute("PRAGMA journal_mode=WAL")
+ready.write_text("ready")
+while not shutdown.exists():
+    time.sleep(0.02)
+connection.execute("INSERT INTO marker VALUES ('late-worker-write')")
+connection.commit()
+connection.close()
+"""
+    worker = _start_sqlite_worker(old_path, ready, shutdown, worker_code)
+    try:
+        _wait_for_file(ready, worker)
+        assert Path(str(old_path) + "-wal").exists()
+        promote_database(root, "db-new", new_source)
+        assert read_marker(active_database(root)) == "new"
+        shutdown.write_text("stop")
+        stdout, stderr = worker.communicate(timeout=10)
+        assert worker.returncode == 0, f"worker failed: {stdout} {stderr}"
+        assert read_marker(old_path) == "old"
+        with sqlite3.connect(old_path) as connection:
+            assert connection.execute(
+                "SELECT value FROM marker WHERE value='late-worker-write'"
+            ).fetchone()
+        assert read_marker(active_database(root)) == "new"
+    finally:
+        if worker.poll() is None:
+            worker.kill()
+            worker.wait(timeout=10)
+
+def test_cooperative_worker_shutdown_closes_handle_before_restore_promotion(tmp_path: Path) -> None:
+    root, old_source, new_source = tmp_path / "store", tmp_path / "old.sqlite", tmp_path / "new.sqlite"
+    make_db(old_source, "old")
+    make_db(new_source, "new")
+    promote_database(root, "db-old", old_source)
+    old_path = active_database(root)
+    ready, shutdown = tmp_path / "worker-ready", tmp_path / "worker-stop"
+    worker_code = """
+import sqlite3, sys, time
+from pathlib import Path
+database, ready, shutdown = map(Path, sys.argv[1:4])
+connection = sqlite3.connect(database)
+connection.execute("PRAGMA journal_mode=WAL")
+connection.execute("INSERT INTO marker VALUES ('worker-checkpoint')")
+connection.commit()
+ready.write_text("ready")
+while not shutdown.exists():
+    time.sleep(0.02)
+connection.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+connection.close()
+"""
+    worker = _start_sqlite_worker(old_path, ready, shutdown, worker_code)
+    try:
+        _wait_for_file(ready, worker)
+        shutdown.write_text("stop")
+        stdout, stderr = worker.communicate(timeout=10)
+        assert worker.returncode == 0, f"worker failed: {stdout} {stderr}"
+        # The worker process has exited and SQLite has closed its WAL handle.
+        with sqlite3.connect(old_path) as connection:
+            assert connection.execute(
+                "SELECT value FROM marker WHERE value='worker-checkpoint'"
+            ).fetchone()
+        promote_database(root, "db-new", new_source)
+        assert read_marker(active_database(root)) == "new"
+    finally:
+        if worker.poll() is None:
+            worker.kill()
+            worker.wait(timeout=10)
