@@ -58,3 +58,6 @@ The next restore-boundary increment adds an explicit checkpoint gate to the coor
 
 
 The coordinator now exposes a deterministic fault-injection seam immediately after a successful, independently verified WAL TRUNCATE checkpoint and before candidate promotion. A regression test interrupts at this exact boundary, verifies the old active generation and its committed data remain available, runs startup journal recovery, and then retries the restore successfully. This covers the checkpoint-complete / pointer-not-yet-switched window; it is a controlled exception-based interruption test rather than a hard-kill or power-loss simulation. The updated test matrix is queued in GitHub Actions.
+
+
+A subprocess-level crash test now kills the coordinator process at the exact post-checkpoint/pre-pointer-switch boundary. The child signals only after the coordinator has completed and verified `wal_checkpoint(TRUNCATE)`, then is forcibly terminated while holding the engine lock. The parent performs startup recovery and verifies the original active generation and committed data remain intact. This upgrades the prior exception-based seam test to an actual process-termination test for this boundary. The new test is committed; its cross-platform Actions run is pending.
