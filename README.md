@@ -1715,7 +1715,7 @@ The specification currently defines:
 7. The only intentionally non-standard HTTP response is the WebSocket `101` protocol upgrade. Redocly's 2xx-response warning for that endpoint is expected; do not add a fictitious 200 response merely to silence lint.
 8. Generate client types only after the contract passes validation and review. Server handlers and generated clients must not silently diverge from this file.
 
-Validation evidence: GitHub Actions run 46844765056 passed both `openapi-spec-validator 0.7.2` and Redocly CLI 1.34.5 after the common operation resource, error matrix and concurrency rules were added. The next run validates the final cookie/selection-handle refinement. Structural validation and lint do not prove runtime security, browser cookie compatibility, endpoint behaviour or protocol interoperability. Detailed findings and required runtime tests are in `api/SECURITY-REVIEW.md`.
+Validation evidence: GitHub Actions run 46844765056 passed both `openapi-spec-validator 0.7.2` and Redocly CLI 1.34.5 after the common operation resource, error matrix and concurrency rules were added. GitHub Actions run 46845546084 validates the final cookie/selection-handle and conditional-update refinements. Both structural/reference validation and Redocly semantic lint passed; the sole remaining lint warning is the intentional WebSocket 101 handshake. These checks do not prove runtime security, browser cookie compatibility, endpoint behaviour or protocol interoperability. Detailed findings and required runtime tests are in `api/SECURITY-REVIEW.md`.
 
 #### 2.5E High-priority API security decisions (2026-12-02)
 
@@ -2773,7 +2773,7 @@ Transfer-IQ/
 |---|---|---|---|
 | P2.1 | Component responsibilities and dependency boundaries | IN PROGRESS | Initial component ownership/dependency map documented; review against real workflows |
 | P2.2 | Common protocol adapter contract | IN PROGRESS | Capability-based logical interface drafted; refine after independent server interoperability evidence |
-| P2.3 | HTTP API routes, schemas and error contract | IN PROGRESS | OpenAPI now includes common async polling, protected-route 401/403 matrix, explicit idempotency/replay rules, strong ETag/If-Match semantics, and uniform secure local/remote cookie profile; final CI validation and contract review pending |
+| P2.3 | HTTP API routes, schemas and error contract | IN PROGRESS | OpenAPI consistency decisions incorporated; structural/reference validation and Redocly semantic lint passed in GitHub Actions run 46845546084. Only remaining lint warning is the intentional WebSocket 101 upgrade lacking a conventional 2xx response; runtime/browser tests and final contract review remain |
 | P2.4 | WebSocket events and reconnect contract | IN PROGRESS | Authenticated event envelope, committed-event rule and snapshot-first recovery drafted; replay mechanism remains open |
 | P2.5 | Data model and entity relationships | IN PROGRESS | Logical schema and concrete baseline DDL drafted in §§2.7A–2.7B; resolve composite owner/job/attempt/lease constraints, then execute migration and recovery tests |
 | P2.6 | Transfer state machine and legal transitions | IN PROGRESS | API command mapping in §2.5A and worker pause/cancel/finalisation acknowledgement in §2.5B; complete edge-case transition review |
