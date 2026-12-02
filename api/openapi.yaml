@@ -188,7 +188,7 @@ paths:
             schema: { $ref: '#/components/schemas/ConnectionCreateRequest' }
             examples:
               sftpPassword:
-                summary: SFTP profile using password authentication
+                summary: SFTP profile; credentials are submitted separately
                 value:
                   name: Production server
                   protocol: sftp
@@ -198,7 +198,7 @@ paths:
                   trust: { host_key_policy: known_hosts }
       responses:
         '201':
-          description: Profile created; secret is stored by the credential provider and never echoed.
+          description: Non-secret profile created. Add credentials through the dedicated credential endpoint.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ConnectionResponse' }
@@ -1068,7 +1068,7 @@ components:
         data:
           type: object
           properties:
-            selection_handle: { type: string, minLength: 32, maxLength: 512, writeOnly: true }
+            selection_handle: { type: string, minLength: 32, maxLength: 512 }
             display_name: { type: string, minLength: 1, maxLength: 120 }
             expires_at: { type: string, format: date-time }
           required: [selection_handle, display_name, expires_at]
