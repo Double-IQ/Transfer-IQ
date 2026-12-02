@@ -32,6 +32,7 @@ class RestoreCoordinator:
         stop_workers: Callable[[float], bool],
         wait_external_handles_closed: Callable[[float], bool],
         timeout: float = 10.0,
+        after_checkpoint: Callable[[], None] | None = None,
     ) -> Path:
         if timeout <= 0:
             raise ValueError("timeout must be positive")
@@ -64,6 +65,10 @@ class RestoreCoordinator:
                         raise RestoreCoordinationError(
                             f"active database WAL checkpoint was incomplete: {checkpoint}"
                         )
+                    # Deterministic fault-injection seam for the narrow interval
+                    # after a verified checkpoint but before pointer promotion.
+                    if after_checkpoint is not None:
+                        after_checkpoint()
                     return promote_database(
                         root, version, candidate,
                         handle_registry=self.handle_registry,
