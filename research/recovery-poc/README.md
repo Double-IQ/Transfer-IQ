@@ -67,3 +67,6 @@ A further subprocess crash test now kills a worker while it has an uncommitted w
 
 
 The journal-recovery suite is expanded across the candidate-published, pre-pointer, and post-pointer boundaries. It repeats startup recovery three times and checks that the active generation and completed journal remain stable. It also tests recovery from both CANDIDATE_VERIFIED and SWAP_STARTED while the old pointer remains active, and verifies malformed/unknown/stale journal records or a changed candidate fail closed without changing the live pointer. Journal records now reject unexpected fields rather than silently accepting schema drift. These tests and the stricter parser are committed; cross-platform CI is pending.
+
+
+A deterministic checkpoint-entry hook now supports a subprocess test that kills the restore coordinator while its WAL TRUNCATE checkpoint is blocked by a pinned reader snapshot. The test checks that the process does not reach the post-checkpoint boundary, the old active pointer remains authoritative, WAL/SHM are not independently unlinked, committed data remains readable after SQLite recovery, and a subsequent coordinator can acquire the released engine lock and complete restore after the reader closes. This is a controlled process-termination test with a deliberately held reader; it is not a hard power-loss test. CI is pending.
