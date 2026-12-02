@@ -12,6 +12,7 @@ import os
 import re
 import shutil
 import sqlite3
+import stat
 import tempfile
 import uuid
 from pathlib import Path
@@ -87,9 +88,33 @@ def _atomic_json(path: Path, value: dict) -> None:
             temporary.unlink()
 
 
-def _read_pointer(root: Path) -> dict:
+def _validate_store_root(root: Path) -> None:
     try:
-        value = json.loads((root / "active.json").read_text(encoding="utf-8"))
+        mode = root.lstat().st_mode
+    except OSError as exc:
+        raise PromotionError("database store root is missing or inaccessible") from exc
+    if stat.S_ISLNK(mode) or not stat.S_ISDIR(mode):
+        raise PromotionError("database store root must be a real directory")
+
+
+def _read_metadata_json(root: Path, filename: str, label: str) -> dict:
+    path = root / filename
+    try:
+        mode = path.lstat().st_mode
+        if stat.S_ISLNK(mode) or not stat.S_ISREG(mode):
+            raise PromotionError(f"{label} must be a regular, non-symlink file")
+        value = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(value, dict):
+            raise PromotionError(f"{label} must contain a JSON object")
+        return value
+    except (OSError, ValueError) as exc:
+        raise PromotionError(f"{label} is missing or invalid") from exc
+
+
+def _read_pointer(root: Path) -> dict:
+    _validate_store_root(root)
+    try:
+        value = _read_metadata_json(root, "active.json", "active database pointer")
         if not isinstance(value, dict) or set(value) != {"version", "sha256"}:
             raise PromotionError("active database pointer has an unexpected shape")
         _validate_version(value["version"])
@@ -139,13 +164,9 @@ def active_database(root: str | Path) -> Path:
     # Compare pointer identity to a COMPLETE journal record, not to the live
     # database file's current digest.
     journal_path = root / "restore-journal.json"
-    if journal_path.exists():
-        try:
-            journal = json.loads(journal_path.read_text(encoding="utf-8"))
-        except (OSError, ValueError) as exc:
-            raise PromotionError("restore journal is invalid") from exc
-        if (not isinstance(journal, dict)
-                or set(journal) != {"version", "sha256", "phase"}):
+    if journal_path.exists() or journal_path.is_symlink():
+        journal = _read_metadata_json(root, "restore-journal.json", "restore journal")
+        if set(journal) != {"version", "sha256", "phase"}:
             raise PromotionError("restore journal is invalid")
         try:
             journal_version = _validate_version(journal["version"])
@@ -180,6 +201,7 @@ def promote_database(
     candidate = Path(candidate)
     version = _validate_version(version)
     root.mkdir(parents=True, exist_ok=True)
+    _validate_store_root(root)
     final_dir = root / version
     if final_dir.exists():
         raise PromotionError("version directory already exists")
@@ -240,6 +262,7 @@ def promote_database(
 def recover_interrupted_promotion(root: str | Path) -> Path:
     """Resolve journal and clean orphan staging only after verifying live DB."""
     root = Path(root)
+    _validate_store_root(root)
     pointer = _read_pointer(root)
     active = _database_for_version(root, pointer["version"])
     _validate_database(active)
@@ -248,10 +271,10 @@ def recover_interrupted_promotion(root: str | Path) -> Path:
     # the original verified candidate, not every subsequent mutable DB state.
 
     journal_path = root / "restore-journal.json"
-    if journal_path.exists():
+    if journal_path.exists() or journal_path.is_symlink():
         try:
-            journal = json.loads(journal_path.read_text(encoding="utf-8"))
-            if not isinstance(journal, dict) or set(journal) != {"version", "sha256", "phase"}:
+            journal = _read_metadata_json(root, "restore-journal.json", "restore journal")
+            if set(journal) != {"version", "sha256", "phase"}:
                 raise ValueError("restore journal has an unexpected shape")
             version = _validate_version(journal["version"])
             expected = _validate_digest(journal["sha256"])
