@@ -97,3 +97,23 @@ def test_lock_object_can_be_reused_after_failed_acquire(tmp_path: Path) -> None:
         held.release()
     with contender:
         assert contender._file is not None
+
+
+@pytest.mark.skipif(os.name == "nt" or not hasattr(os, "O_NOFOLLOW"), reason="O_NOFOLLOW is not available")
+def test_lock_rejects_symlink_path_without_touching_target(tmp_path: Path) -> None:
+    target = tmp_path / "unrelated.txt"
+    target.write_text("preserve me", encoding="utf-8")
+    link = tmp_path / "engine.lock"
+    link.symlink_to(target)
+
+    with pytest.raises(OSError):
+        EngineFileLock(link, timeout=0.1).acquire()
+    assert target.read_text(encoding="utf-8") == "preserve me"
+
+
+def test_lock_rejects_non_regular_existing_path(tmp_path: Path) -> None:
+    import stat
+    path = tmp_path / "engine.lock"
+    path.mkdir()
+    with pytest.raises(OSError, match="not a regular file"):
+        EngineFileLock(path, timeout=0.1).acquire()
