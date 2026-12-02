@@ -193,3 +193,13 @@ def test_windows_reparse_attribute_is_rejected_for_lock_path(tmp_path: Path, mon
     monkeypatch.setattr(Path, "lstat", lambda self: fake_stat if self == path else Path.lstat(self))
     with pytest.raises(OSError, match="reparse point"):
         EngineFileLock(path).acquire()
+
+def test_windows_reparse_attribute_is_rejected_for_lock_path(tmp_path: Path, monkeypatch) -> None:
+    from types import SimpleNamespace
+
+    path = tmp_path / "engine.lock"
+    fake_stat = SimpleNamespace(st_mode=stat.S_IFREG, st_file_attributes=0x0400)
+    real_lstat = Path.lstat
+    monkeypatch.setattr(Path, "lstat", lambda self: fake_stat if self == path else real_lstat(self))
+    with pytest.raises(OSError, match="reparse point"):
+        EngineFileLock(path).acquire()
