@@ -29,7 +29,7 @@ def test_os_releases_lock_after_owner_process_is_terminated(tmp_path: Path) -> N
     source_root = Path(__file__).resolve().parents[3]
     child_code = """
 import sys, time
-from engine_lock import EngineFileLock
+from research.recovery_poc.engine_lock import EngineFileLock
 lock = EngineFileLock(sys.argv[1], timeout=2).acquire()
 print('LOCKED', flush=True)
 time.sleep(60)
