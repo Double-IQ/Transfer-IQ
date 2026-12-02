@@ -576,3 +576,47 @@ def test_promotion_rejects_symlinked_candidate_database(tmp_path: Path) -> None:
     with pytest.raises(PromotionError, match="must not be a symlink"):
         promote_database(root, "db-linked", linked)
     assert not (root / "active.json").exists()
+
+
+def _make_symlink_or_skip(target: Path, link: Path, *, directory: bool = False) -> None:
+    try:
+        link.symlink_to(target, target_is_directory=directory)
+    except (OSError, NotImplementedError) as exc:
+        pytest.skip(f"symlink creation is unavailable: {exc}")
+
+
+def test_active_pointer_symlink_is_rejected(tmp_path: Path) -> None:
+    root = tmp_path / "store"
+    source = tmp_path / "source.sqlite"
+    external = tmp_path / "external-pointer.json"
+    make_database(source, "old")
+    promote_database(root, "db-old", source)
+    external.write_text((root / "active.json").read_text(encoding="utf-8"), encoding="utf-8")
+    (root / "active.json").unlink()
+    _make_symlink_or_skip(external, root / "active.json")
+    with pytest.raises(PromotionError, match="regular, non-symlink"):
+        active_database(root)
+
+
+def test_restore_journal_symlink_is_rejected_during_recovery(tmp_path: Path) -> None:
+    root = tmp_path / "store"
+    source = tmp_path / "source.sqlite"
+    external = tmp_path / "external-journal.json"
+    make_database(source, "old")
+    promote_database(root, "db-old", source)
+    external.write_text((root / "restore-journal.json").read_text(encoding="utf-8"), encoding="utf-8")
+    (root / "restore-journal.json").unlink()
+    _make_symlink_or_skip(external, root / "restore-journal.json")
+    with pytest.raises(PromotionError, match="regular, non-symlink"):
+        recover_interrupted_promotion(root)
+
+
+def test_database_store_root_symlink_is_rejected(tmp_path: Path) -> None:
+    real_root = tmp_path / "real-store"
+    alias_root = tmp_path / "store-alias"
+    source = tmp_path / "source.sqlite"
+    make_database(source, "old")
+    promote_database(real_root, "db-old", source)
+    _make_symlink_or_skip(real_root, alias_root, directory=True)
+    with pytest.raises(PromotionError, match="real directory"):
+        active_database(alias_root)
