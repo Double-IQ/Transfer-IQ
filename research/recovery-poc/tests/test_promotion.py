@@ -104,7 +104,7 @@ def test_tampered_active_pointer_is_rejected(tmp_path: Path) -> None:
     promote_database(root, "db-one", first)
     (root / "active.json").write_text('{"version":"db-one","sha256":"' + ("0" * 64) + '"}')
 
-    with pytest.raises(PromotionError, match="digest mismatch"):
+    with pytest.raises(PromotionError, match="pointer and completed journal disagree"):
         active_database(root)
 
 
