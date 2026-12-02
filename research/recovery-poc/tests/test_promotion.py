@@ -680,3 +680,61 @@ def test_atomic_metadata_write_closes_raw_descriptor_if_fdopen_fails(
     with pytest.raises(OSError):
         os.fstat(captured["fd"])
     assert list(tmp_path.glob(".pending-*")) == []
+
+
+def test_atomic_metadata_replace_failure_preserves_previous_file_and_cleans_temp(
+    tmp_path: Path, monkeypatch,
+) -> None:
+    import promotion
+
+    destination = tmp_path / "active.json"
+    original = {"version": "db-old", "sha256": "a" * 64}
+    destination.write_text(json.dumps(original), encoding="utf-8")
+
+    def fail_replace(source, target):
+        raise OSError("injected atomic replace failure")
+
+    monkeypatch.setattr(promotion.os, "replace", fail_replace)
+    with pytest.raises(OSError, match="atomic replace failure"):
+        promotion._atomic_json(
+            destination, {"version": "db-new", "sha256": "b" * 64},
+        )
+
+    assert json.loads(destination.read_text(encoding="utf-8")) == original
+    assert list(tmp_path.glob(".pending-*")) == []
+
+
+def test_directory_fsync_failure_reports_error_after_new_metadata_is_visible(
+    tmp_path: Path, monkeypatch,
+) -> None:
+    import promotion
+
+    destination = tmp_path / "active.json"
+    original = {"version": "db-old", "sha256": "a" * 64}
+    replacement = {"version": "db-new", "sha256": "b" * 64}
+    destination.write_text(json.dumps(original), encoding="utf-8")
+
+    def fail_directory_sync(path):
+        raise OSError("injected directory fsync failure")
+
+    monkeypatch.setattr(promotion, "_fsync_directory", fail_directory_sync)
+    with pytest.raises(OSError, match="directory fsync failure"):
+        promotion._atomic_json(destination, replacement)
+
+    # Replacement has already published the new file. A failed directory sync
+    # is not a rollback signal; startup must validate/reconcile durable metadata.
+    assert json.loads(destination.read_text(encoding="utf-8")) == replacement
+    assert list(tmp_path.glob(".pending-*")) == []
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX directory symlink semantics")
+def test_directory_fsync_rejects_symlinked_target(tmp_path: Path) -> None:
+    from promotion import _fsync_directory
+
+    real_directory = tmp_path / "real"
+    alias = tmp_path / "alias"
+    real_directory.mkdir()
+    alias.symlink_to(real_directory, target_is_directory=True)
+
+    with pytest.raises(OSError):
+        _fsync_directory(alias)
