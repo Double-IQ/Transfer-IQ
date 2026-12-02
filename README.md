@@ -3172,3 +3172,10 @@ This narrows the final-component replacement race for lock and metadata files. I
 The Windows adapter now walks the absolute path's parent components from the volume/share root, opens each directory with `FILE_FLAG_OPEN_REPARSE_POINT`, checks its handle attributes, and retains those handles without `FILE_SHARE_DELETE` while opening the final file. This detects junctions/reparse points in ancestor components and makes ordinary rename/replacement of already-opened parent directories harder during the operation. A Windows-only junction regression test was added.
 
 This remains defence in depth, **not** a fully race-free handle-relative traversal: the path is still resolved by Win32 for each open, and an attacker with sufficient control over ancestors may race the walk. The engine data root must be created with restrictive ACLs owned by the engine identity, and production should use a properly handle-relative/native traversal strategy before claiming protection against a hostile local user. Windows CI execution is still required.
+
+
+### Windows engine-root ACL provisioning
+
+Added `windows_acl.py` with a native Windows ACL provisioner and verifier. Provisioning is deliberately limited to a **new** engine-state directory: it applies a protected DACL granting inheritable full control only to LocalSystem, local Administrators and the explicitly supplied engine identity SID, then reads the resulting security descriptor back and rejects unexpected principals, non-full-control ACEs, missing inheritance flags or an unprotected DACL. Existing directories are not silently adopted because their descendants may already have broader permissions.
+
+Windows-only tests provision and verify a private root, then deliberately add an Everyone ACE and confirm verification fails. The engine installer must obtain the actual service/user SID, create a fresh root under a trusted parent, run this provisioning before creating database, journal, lock or credential-store files, and fail closed if verification fails. The PoC does not yet integrate this into a production installer or recursively repair existing trees. Windows CI execution remains required.
