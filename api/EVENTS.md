@@ -142,6 +142,7 @@ Event payloads are versioned and size-bounded. Transfer progress is throttled/co
 - Every event is owner-scoped at query, publication and subscription time; filtering by an opaque resource ID is not authorisation.
 - Never broadcast to all connected clients and filter only in the PWA.
 - Event payloads are schema-allow-listed. Do not serialize ORM/database rows directly.
+- The HMAC key used to authenticate durable cursors is engine-held protected key material, not a database field or PWA secret. Rotation invalidates old cursors and forces snapshot resynchronization; key loss must not weaken owner isolation.
 - Redact hostnames, usernames, paths and remote error strings according to the diagnostics disclosure policy; no credential or secret-reference fields are permitted.
 - Validate all client messages, enforce strict field allowlists and rate-limit subscribe/unsubscribe churn.
 - Origin validation is exact and deployment-configured; wildcard origins are prohibited for cookie-authenticated streams.
