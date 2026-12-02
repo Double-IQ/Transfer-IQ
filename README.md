@@ -3234,3 +3234,8 @@ Added `research/transfer-queue-and-job-controls.md` defining the PWA's engine-au
 ## Transfer integrity and verification
 
 Added `research/transfer-integrity-and-verification.md` defining SHA-256 verification levels, bounded-memory hashing, source identity checks, chunk acknowledgement integrity, protocol checksum limitations, optional remote read-back, safe finalisation, mismatch handling and IV-01–IV-16 acceptance tests. This is a design contract only; no production integrity subsystem is claimed.
+
+
+## Transfer notifications and activity alerts
+
+Added `research/transfer-notifications-and-alerts.md` defining durable in-app activity, optional Web Push and desktop notifications, mobile capability boundaries, owner/device preferences, quiet hours, privacy-safe payloads, deduplication, retries/rate limits and NA-01–NA-15 acceptance tests. Notifications remain best-effort signals over the durable engine event log; no production notification service is claimed.
