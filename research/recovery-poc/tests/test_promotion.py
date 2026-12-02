@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import os
 import sqlite3
+import stat
 import subprocess
 import sys
 import time
@@ -898,3 +899,16 @@ def test_windows_write_through_adapter_replaces_metadata_and_publishes_directory
     _replace_path(staging, published)
     assert (published / "database.sqlite").read_bytes() == b"verified candidate"
     assert not staging.exists()
+
+@pytest.mark.parametrize("attributes", [0x0400, 0x0440])
+def test_windows_reparse_attribute_is_detected_even_when_not_symlink(
+    tmp_path: Path, monkeypatch, attributes: int,
+) -> None:
+    from types import SimpleNamespace
+    from promotion import _is_reparse_or_symlink
+
+    path = tmp_path / "junction-like-entry"
+    fake_stat = SimpleNamespace(st_mode=stat.S_IFDIR, st_file_attributes=attributes)
+    real_lstat = Path.lstat
+    monkeypatch.setattr(Path, "lstat", lambda self: fake_stat if self == path else real_lstat(self))
+    assert _is_reparse_or_symlink(path)
