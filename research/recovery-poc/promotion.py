@@ -22,8 +22,31 @@ class PromotionError(RuntimeError):
     pass
 
 
+def _replace_path(source: Path, destination: Path, *, replace_existing: bool = False) -> None:
+    """Publish a same-volume path; request write-through on Windows."""
+    if os.name != "nt":
+        os.replace(source, destination)
+        return
+
+    # Windows has no portable directory-fsync equivalent exposed by Python.
+    # MoveFileExW with MOVEFILE_WRITE_THROUGH requests that the move complete
+    # on disk before returning. Keep this as a distinct platform adapter so
+    # Windows CI can exercise the actual API rather than silently skipping it.
+    import ctypes
+
+    move_file_ex = ctypes.WinDLL("kernel32", use_last_error=True).MoveFileExW
+    move_file_ex.argtypes = (ctypes.c_wchar_p, ctypes.c_wchar_p, ctypes.c_uint32)
+    move_file_ex.restype = ctypes.c_int
+    flags = 0x00000008  # MOVEFILE_WRITE_THROUGH
+    if replace_existing:
+        flags |= 0x00000001  # MOVEFILE_REPLACE_EXISTING
+    if not move_file_ex(str(source), str(destination), flags):
+        raise ctypes.WinError(ctypes.get_last_error())
+
+
 def _fsync_directory(path: Path) -> None:
-    # Python does not expose a portable Windows directory-fsync operation.
+    # MoveFileExW's write-through flag is used at each Windows publication
+    # boundary; Python does not expose a portable directory-fsync operation.
     if os.name == "nt":
         return
     flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
@@ -96,7 +119,7 @@ def _atomic_json(path: Path, value: dict) -> None:
                 os.close(raw_fd)
         # The previous metadata remains authoritative until the complete,
         # flushed temporary file is atomically published.
-        os.replace(temporary, path)
+        _replace_path(temporary, path, replace_existing=True)
         _fsync_directory(path.parent)
     finally:
         if temporary.exists():
@@ -257,7 +280,7 @@ def promote_database(
         _atomic_json(root / "restore-journal.json", {
             "version": version, "sha256": digest, "phase": "CANDIDATE_VERIFIED",
         })
-        os.replace(staging, final_dir)
+        _replace_path(staging, final_dir)
         _fsync_directory(root)
     except BaseException:
         # Simulated/real process death bypasses this cleanup; startup recovery
