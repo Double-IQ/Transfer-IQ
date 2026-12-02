@@ -132,6 +132,8 @@ from pathlib import Path
 database, ready, shutdown = map(Path, sys.argv[1:4])
 connection = sqlite3.connect(database)
 connection.execute("PRAGMA journal_mode=WAL")
+connection.execute("INSERT INTO marker VALUES (?)", ("worker-started",))
+connection.commit()
 ready.write_text("ready")
 while not shutdown.exists():
     time.sleep(0.02)
