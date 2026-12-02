@@ -100,6 +100,14 @@ def _remove_abandoned_staging(root: Path) -> None:
             shutil.rmtree(staging)
         elif staging.exists() or staging.is_symlink():
             staging.unlink()
+    # Atomic JSON writes can leave an unreferenced temporary file if the
+    # process dies before os.replace. The verified active pointer and journal
+    # are already read, so these unpublished temporary files are disposable.
+    for pending in root.glob(".pending-*"):
+        if pending.is_dir() and not pending.is_symlink():
+            shutil.rmtree(pending)
+        elif pending.exists() or pending.is_symlink():
+            pending.unlink()
     _fsync_directory(root)
 
 
