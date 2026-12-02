@@ -88,3 +88,6 @@ The restore coordinator now enforces a single monotonic end-to-end timeout budge
 
 
 A registry cleanup edge case is now covered: if a connection's `close()` raises, the registry still releases its active-handle accounting and wakes waiters. The regression test confirms a later quiescence window can be entered rather than hanging behind a stale count. This is committed, but the updated cross-platform workflow has not yet been observed.
+
+
+The engine-lock opener now uses a low-level file descriptor, requests `O_NOFOLLOW` where the platform provides it, and verifies the opened object is a regular file before attempting the OS lock. This prevents a symlinked lock path from redirecting the lock to an unrelated file on supporting platforms and rejects non-regular lock targets. Regression tests cover symlink preservation on POSIX and non-regular paths. Windows does not expose the same `O_NOFOLLOW` flag through this Python path, so the engine lock directory must remain private to the engine identity and Windows-specific reparse-point handling remains a platform gate. Changes are committed; fresh cross-platform CI is pending. 
