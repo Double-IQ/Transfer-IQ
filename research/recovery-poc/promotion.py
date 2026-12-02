@@ -22,6 +22,22 @@ class PromotionError(RuntimeError):
     pass
 
 
+def _is_reparse_or_symlink(path: Path) -> bool:
+    """Detect POSIX symlinks and Windows reparse points (junctions included)."""
+    try:
+        metadata = path.lstat()
+    except FileNotFoundError:
+        return False
+    if stat.S_ISLNK(metadata.st_mode):
+        return True
+    # Windows exposes FILE_ATTRIBUTE_REPARSE_POINT through st_file_attributes.
+    # This catches junctions and other reparse-tagged filesystem objects,
+    # not only symbolic links.
+    reparse_attribute = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x0400)
+    attributes = getattr(metadata, "st_file_attributes", 0)
+    return bool(attributes & reparse_attribute)
+
+
 def _replace_path(source: Path, destination: Path, *, replace_existing: bool = False) -> None:
     """Publish a same-volume path; request write-through on Windows."""
     if os.name != "nt":
@@ -84,8 +100,8 @@ def _validate_database(path: Path) -> None:
     # Resolve URI-special characters (#, ?, %) before passing a read-only
     # SQLite file URI. Reject symlinks so validation cannot silently inspect
     # a file outside the candidate/version directory.
-    if path.is_symlink():
-        raise PromotionError("database path must not be a symlink")
+    if _is_reparse_or_symlink(path):
+        raise PromotionError("database path must not be a symlink or reparse point")
     if not path.is_file():
         raise PromotionError("candidate database is missing")
     connection = sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)
@@ -131,7 +147,7 @@ def _validate_store_root(root: Path) -> None:
         mode = root.lstat().st_mode
     except OSError as exc:
         raise PromotionError("database store root is missing or inaccessible") from exc
-    if stat.S_ISLNK(mode) or not stat.S_ISDIR(mode):
+    if _is_reparse_or_symlink(root) or not stat.S_ISDIR(mode):
         raise PromotionError("database store root must be a real directory")
 
 
@@ -176,17 +192,17 @@ def _remove_abandoned_staging(root: Path) -> None:
     # Recovery is an offline operation: the engine lock must already be held
     # and all workers/database handles must be stopped in the eventual product.
     for staging in root.glob(".staging-*"):
-        if staging.is_dir() and not staging.is_symlink():
+        if staging.is_dir() and not _is_reparse_or_symlink(staging):
             shutil.rmtree(staging)
-        elif staging.exists() or staging.is_symlink():
+        elif staging.exists() or _is_reparse_or_symlink(staging):
             staging.unlink()
     # Atomic JSON writes can leave an unreferenced temporary file if the
     # process dies before os.replace. The verified active pointer and journal
     # are already read, so these unpublished temporary files are disposable.
     for pending in root.glob(".pending-*"):
-        if pending.is_dir() and not pending.is_symlink():
+        if pending.is_dir() and not _is_reparse_or_symlink(pending):
             shutil.rmtree(pending)
-        elif pending.exists() or pending.is_symlink():
+        elif pending.exists() or _is_reparse_or_symlink(pending):
             pending.unlink()
     _fsync_directory(root)
 
@@ -194,8 +210,8 @@ def _remove_abandoned_staging(root: Path) -> None:
 def _database_for_version(root: Path, version: str) -> Path:
     version_dir = root / _validate_version(version)
     database = version_dir / "database.sqlite"
-    if version_dir.is_symlink() or database.is_symlink():
-        raise PromotionError("database version path must not contain symlinks")
+    if _is_reparse_or_symlink(version_dir) or _is_reparse_or_symlink(database):
+        raise PromotionError("database version path must not contain symlinks or reparse points")
     if not version_dir.is_dir():
         raise PromotionError("database version directory is missing")
     return database
