@@ -738,3 +738,33 @@ def test_directory_fsync_rejects_symlinked_target(tmp_path: Path) -> None:
 
     with pytest.raises(OSError):
         _fsync_directory(alias)
+
+
+
+@pytest.mark.parametrize("phase", ["CANDIDATE_VERIFIED", "SWAP_STARTED"])
+def test_recovery_never_deletes_active_version_on_same_version_digest_conflict(
+    tmp_path: Path, phase: str,
+) -> None:
+    import hashlib
+
+    root = tmp_path / "store"
+    source = tmp_path / "active.sqlite"
+    make_database(source, "must-survive")
+    active = promote_database(root, "db-active", source)
+    pointer_before = (root / "active.json").read_bytes()
+    wrong_digest = hashlib.sha256(b"a different candidate").hexdigest()
+    (root / "restore-journal.json").write_text(
+        json.dumps({
+            "version": "db-active",
+            "sha256": wrong_digest,
+            "phase": phase,
+        }),
+        encoding="utf-8",
+    )
+
+    with pytest.raises(PromotionError, match="active pointer and restore journal digest disagree"):
+        recover_interrupted_promotion(root)
+
+    assert (root / "active.json").read_bytes() == pointer_before
+    assert active.exists()
+    assert marker(active) == "must-survive"
