@@ -35,35 +35,41 @@ class EngineFileLock:
             raise RuntimeError("lock object already acquired")
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self._file = self.path.open("a+b")
-        if os.name == "nt":
-            self._file.seek(0, os.SEEK_END)
-            if self._file.tell() == 0:
-                self._file.write(b"\0")
-                self._file.flush()
+        try:
+            if os.name == "nt":
+                self._file.seek(0, os.SEEK_END)
+                if self._file.tell() == 0:
+                    self._file.write(b"\\0")
+                    self._file.flush()
 
-        deadline = time.monotonic() + self.timeout
-        while True:
-            try:
-                if os.name == "nt":
-                    self._file.seek(0)
-                    msvcrt.locking(self._file.fileno(), msvcrt.LK_NBLCK, 1)
-                else:
-                    fcntl.flock(self._file.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-                return self
-            except OSError as exc:
-                retryable = (
-                    exc.errno in (errno.EACCES, errno.EAGAIN, errno.EDEADLK)
-                    or getattr(exc, "winerror", None) in (33, 36)
-                )
-                if not retryable:
-                    self._file.close()
-                    self._file = None
-                    raise
-                if time.monotonic() >= deadline:
-                    self._file.close()
-                    self._file = None
-                    raise LockTimeout(f"Timed out acquiring engine lock: {self.path.name}") from exc
-                time.sleep(min(self.poll_interval, max(0.0, deadline - time.monotonic())))
+            deadline = time.monotonic() + self.timeout
+            while True:
+                try:
+                    if os.name == "nt":
+                        self._file.seek(0)
+                        msvcrt.locking(self._file.fileno(), msvcrt.LK_NBLCK, 1)
+                    else:
+                        fcntl.flock(self._file.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    return self
+                except OSError as exc:
+                    retryable = (
+                        exc.errno in (errno.EACCES, errno.EAGAIN, errno.EDEADLK)
+                        or getattr(exc, "winerror", None) in (33, 36)
+                    )
+                    if not retryable:
+                        raise
+                    if time.monotonic() >= deadline:
+                        raise LockTimeout(
+                            f"Timed out acquiring engine lock: {self.path.name}"
+                        ) from exc
+                    time.sleep(min(self.poll_interval, max(0.0, deadline - time.monotonic())))
+        except BaseException:
+            # acquire() has not returned, so its context manager cannot release this handle.
+            # Close it for timeout, I/O error and cancellation alike.
+            if self._file is not None:
+                self._file.close()
+                self._file = None
+            raise
 
     def release(self) -> None:
         if self._file is None:
