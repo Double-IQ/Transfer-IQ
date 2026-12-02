@@ -53,9 +53,14 @@ def _validate_digest(digest: object) -> str:
 
 
 def _validate_database(path: Path) -> None:
+    # Resolve URI-special characters (#, ?, %) before passing a read-only
+    # SQLite file URI. Reject symlinks so validation cannot silently inspect
+    # a file outside the candidate/version directory.
+    if path.is_symlink():
+        raise PromotionError("database path must not be a symlink")
     if not path.is_file():
         raise PromotionError("candidate database is missing")
-    connection = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+    connection = sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)
     try:
         if connection.execute("PRAGMA integrity_check").fetchone() != ("ok",):
             raise PromotionError("candidate integrity check failed")
