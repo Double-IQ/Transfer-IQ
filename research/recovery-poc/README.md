@@ -9,7 +9,7 @@ Prove two prerequisites before selecting the production migration/restore implem
 1. An OS-held exclusive lock serialises engine processes and is released by the operating system after process termination.
 2. SQLite's Online Backup API produces a consistent, independently verifiable database snapshot while the source uses WAL mode.
 
-This experiment deliberately does not implement migrations, credentials, transfer jobs, encryption, restore promotion or a production readiness API.
+This experiment deliberately does not implement migrations, credentials, transfer jobs, encryption, production restore orchestration or a readiness API.
 
 ## Test scope
 
@@ -33,7 +33,7 @@ GitHub Actions runs the suite on Windows, Ubuntu and macOS. Record the runner OS
 
 ## Interpretation
 
-A passing test demonstrates only the tested OS/Python/filesystem combination. It does not establish crash-safe database replacement, directory fsync semantics, credential recovery, encryption, or application-level migration correctness. Those remain separate experiments.
+A passing test demonstrates only the tested OS/Python/filesystem combination. The promotion experiment is a first crash-recovery model, not proof of power-loss durability or universal filesystem semantics. It does not establish credential recovery, encryption, application-level migration correctness, or safe live-process restore. Windows directory durability differs from POSIX and requires additional platform-specific verification. Those remain separate experiments.
 
 The lock implementation uses `fcntl.flock` on POSIX and a one-byte `msvcrt.locking` region on Windows. The handle remains open for the lock lifetime. Metadata is intentionally not used to decide lock ownership. This is a candidate primitive, not a final library decision.
 
