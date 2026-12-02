@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from handle_registry import DatabaseHandleRegistry, HandleQuiescenceTimeout, HandleRegistryError
-from promotion import PromotionError, active_database, promote_database
+from promotion import PromotionError, active_database, promote_database, recover_interrupted_promotion
 
 def make_db(path: Path, value: str) -> None:
     with sqlite3.connect(path) as connection:
