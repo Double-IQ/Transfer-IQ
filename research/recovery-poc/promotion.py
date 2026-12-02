@@ -137,9 +137,19 @@ def active_database(root: str | Path) -> Path:
             journal = json.loads(journal_path.read_text(encoding="utf-8"))
         except (OSError, ValueError) as exc:
             raise PromotionError("restore journal is invalid") from exc
-        if (journal.get("phase") == "COMPLETE"
-                and journal.get("version") == pointer["version"]
-                and journal.get("sha256") != pointer["sha256"]):
+        if (not isinstance(journal, dict)
+                or set(journal) != {"version", "sha256", "phase"}):
+            raise PromotionError("restore journal is invalid")
+        try:
+            journal_version = _validate_version(journal["version"])
+            journal_digest = _validate_digest(journal["sha256"])
+        except (KeyError, TypeError, PromotionError) as exc:
+            raise PromotionError("restore journal is invalid") from exc
+        if journal["phase"] not in ("CANDIDATE_VERIFIED", "SWAP_STARTED", "COMPLETE"):
+            raise PromotionError("restore journal is invalid")
+        if (journal["phase"] == "COMPLETE"
+                and journal_version == pointer["version"]
+                and journal_digest != pointer["sha256"]):
             raise PromotionError("active pointer and completed journal disagree")
     return database
 
