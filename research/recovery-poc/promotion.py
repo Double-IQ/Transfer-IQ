@@ -85,6 +85,8 @@ def _atomic_json(path: Path, value: dict) -> None:
 def _read_pointer(root: Path) -> dict:
     try:
         value = json.loads((root / "active.json").read_text(encoding="utf-8"))
+        if not isinstance(value, dict) or set(value) != {"version", "sha256"}:
+            raise PromotionError("active database pointer has an unexpected shape")
         _validate_version(value["version"])
         _validate_digest(value["sha256"])
         return value
