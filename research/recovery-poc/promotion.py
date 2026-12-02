@@ -26,8 +26,12 @@ def _fsync_directory(path: Path) -> None:
     # Python does not expose a portable Windows directory-fsync operation.
     if os.name == "nt":
         return
-    fd = os.open(path, os.O_RDONLY)
+    flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
+    flags |= getattr(os, "O_NOFOLLOW", 0)
+    fd = os.open(path, flags)
     try:
+        if not stat.S_ISDIR(os.fstat(fd).st_mode):
+            raise PromotionError("directory sync target must be a real directory")
         os.fsync(fd)
     finally:
         os.close(fd)
