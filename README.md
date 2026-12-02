@@ -3209,3 +3209,8 @@ Added `research/resumable-transfer-design.md`. It separates resumable PWA/native
 ## Transfer concurrency, scheduling and bandwidth policy
 
 Added `research/transfer-scheduling-and-concurrency.md`. Recommendation: a durable database-backed queue feeds bounded workers; jobs are claimed with owner-scoped leases and fencing generations so stale workers cannot commit after reassignment. Concurrency is limited independently at engine, owner, remote host/account, saved connection, parent-directory and protocol-channel scopes. Initial prototype values (global 4, owner 3, host 2, connection 2, parent job 2) are explicitly provisional and require load benchmarks. The design also covers fair scheduling, FTP control/data connection costs, SFTP channel multiplexing, token-bucket bandwidth limits, bounded resources, retry/backoff, per-host circuit breakers and acceptance tests. No production scheduler is implemented.
+
+## Connection management and Site Manager
+
+Added `research/connection-management.md` to define the Site Manager profile model, strict separation of profile metadata and credentials, secret-free import/export, FTP and explicit-FTPS negotiation, protected passive data channels, SFTP host-key trust and changed-key handling, TLS certificate validation, staged asynchronous connection tests, safe reconnect/retry rules, server capability discovery, UX behaviour and CM-01–CM-14 acceptance tests. The design requires no silent FTPS downgrade, no automatic SSH host-key replacement, no blind replay of ambiguous destructive operations, and no secret exposure through APIs or diagnostics. This is a research/design contract only; no connection-management runtime implementation or passing test suite is claimed.
+
