@@ -1715,7 +1715,7 @@ The specification currently defines:
 7. The only intentionally non-standard HTTP response is the WebSocket `101` protocol upgrade. Redocly's 2xx-response warning for that endpoint is expected; do not add a fictitious 200 response merely to silence lint.
 8. Generate client types only after the contract passes validation and review. Server handlers and generated clients must not silently diverge from this file.
 
-Validation evidence: GitHub Actions run 46844765056 passed both `openapi-spec-validator 0.7.2` and Redocly CLI 1.34.5 after the common operation resource, error matrix and concurrency rules were added. GitHub Actions run 46845546084 validates the final cookie/selection-handle and conditional-update refinements. Both structural/reference validation and Redocly semantic lint passed; the sole remaining lint warning is the intentional WebSocket 101 handshake. These checks do not prove runtime security, browser cookie compatibility, endpoint behaviour or protocol interoperability. Detailed findings and required runtime tests are in `api/SECURITY-REVIEW.md`.
+Validation evidence: GitHub Actions run 46844765056 passed both `openapi-spec-validator 0.7.2` and Redocly CLI 1.34.5 after the common operation resource, error matrix and concurrency rules were added. GitHub Actions run 46846543004 validates the final contract and passes openapi-spec-validator 0.7.2, scripts/validate_security_contract.py and Redocly CLI 1.34.5. The sole remaining lint warning is the intentional WebSocket 101 handshake. These checks do not prove runtime security, browser cookie compatibility, endpoint behaviour or protocol interoperability. Detailed findings and required runtime tests are in `api/SECURITY-REVIEW.md`.
 
 #### 2.5E High-priority API security decisions (2026-12-02)
 
@@ -1787,7 +1787,7 @@ Created `tests/security/ACCEPTANCE-PLAN.md` with stable test IDs and observable 
 - DNS answer validation, IP pinning, DNS rebinding, prohibited IPv4/IPv6 ranges, LAN opt-in, FTP passive/active data channels, TLS and SSH host-key verification.
 - Idempotency races/replay, ETag preconditions, transfer state versions, common async operation polling and safe results.
 
-The plan defines an isolated test harness using temporary databases/filesystems, fake clocks and DNS, recording socket connectors, credential-provider fakes, disposable local protocol servers and browser automation. It deliberately does not select a backend test framework before the implementation language/runtime is frozen.
+The plan defines an isolated test harness using temporary databases/filesystems, fake clocks and DNS, recording socket connectors, credential-provider fakes, disposable local protocol servers and browser automation. A separate static contract guard now runs in CI as scripts/validate_security_contract.py; it checks the OpenAPI invariants but is not a runtime security test. The backend test framework remains open until the implementation language/runtime is frozen.
 
 **Security gate:** No security implementation or passing acceptance test is claimed. The tests must be implemented against the real engine, run in CI and pass before authentication, filesystem or connection security can be marked complete.
 
@@ -2788,12 +2788,12 @@ Transfer-IQ/
 |---|---|---|---|
 | P2.1 | Component responsibilities and dependency boundaries | IN PROGRESS | Initial component ownership/dependency map documented; review against real workflows |
 | P2.2 | Common protocol adapter contract | IN PROGRESS | Capability-based logical interface drafted; refine after independent server interoperability evidence |
-| P2.3 | HTTP API routes, schemas and error contract | IN PROGRESS | OpenAPI consistency decisions incorporated; structural/reference validation and Redocly semantic lint passed in GitHub Actions run 46845546084. Only remaining lint warning is the intentional WebSocket 101 upgrade lacking a conventional 2xx response; runtime/browser tests and final contract review remain |
+| P2.3 | HTTP API routes, schemas and error contract | IN PROGRESS | OpenAPI consistency decisions incorporated; structural/reference validation, static security-contract checks and Redocly semantic lint passed in GitHub Actions run 46846543004. Only remaining lint warning is the intentional WebSocket 101 upgrade lacking a conventional 2xx response; runtime/browser tests and final contract review remain |
 | P2.4 | WebSocket events and reconnect contract | IN PROGRESS | Authenticated event envelope, committed-event rule and snapshot-first recovery drafted; replay mechanism remains open |
 | P2.5 | Data model and entity relationships | IN PROGRESS | Logical schema and concrete baseline DDL drafted in §§2.7A–2.7B; resolve composite owner/job/attempt/lease constraints, then execute migration and recovery tests |
 | P2.6 | Transfer state machine and legal transitions | IN PROGRESS | API command mapping in §2.5A and worker pause/cancel/finalisation acknowledgement in §2.5B; complete edge-case transition review |
 | P2.7 | Local and remote trust boundaries | RESEARCHING | Phase 1 architecture/security research incorporated; validate with browser and deployment tests |
-| P2.8 | Threat model and component-level controls | IN PROGRESS | Security acceptance test design completed in tests/security/ACCEPTANCE-PLAN.md (AUTH, FS, CRED, NET and API test IDs); implement harness and execute against real engine before security gate can pass |
+| P2.8 | Threat model and component-level controls | IN PROGRESS | Security acceptance test design completed in tests/security/ACCEPTANCE-PLAN.md; static API invariant guard scripts/validate_security_contract.py passes in CI; implement runtime harness and execute against real engine before security gate can pass |
 | P2.9 | Architecture simplicity and migration review | NOT STARTED | Review broker/event sourcing, process topology and future extension costs before Phase 2 approval |
 | P2.10 | Worker IPC, leases, checkpoints and crash recovery | IN PROGRESS | Detailed worker-to-engine message contract, fencing, control acknowledgements, restart and finalisation reconciliation drafted in §2.5B; validate via failure-injection prototype |
 
