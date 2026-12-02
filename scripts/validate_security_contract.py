@@ -14,6 +14,7 @@ import yaml
 ROOT = Path(__file__).resolve().parents[1]
 SPEC_PATH = ROOT / "api" / "openapi.yaml"
 PLAN_PATH = ROOT / "tests" / "security" / "ACCEPTANCE-PLAN.md"
+EVENTS_PATH = ROOT / "api" / "EVENTS.md"
 
 
 def fail(message: str) -> None:
@@ -146,7 +147,32 @@ def main() -> None:
     require("409 transfer_state_version_conflict" in transfer_command,
             "Transfer state-version conflict must remain distinct from HTTP ETag conflicts")
 
+    # WebSocket protocol and replay semantics must be specified outside the
+    # HTTP handshake summary and linked from the OpenAPI operation.
+    events_operation = paths.get("/events", {}).get("get", {})
+    require(events_operation.get("x-transferiq-protocol") == "websocket",
+            "Events endpoint must be explicitly identified as WebSocket")
+    require(events_operation.get("x-transferiq-event-contract") == "api/EVENTS.md",
+            "Events endpoint must link to api/EVENTS.md")
+    subprotocol = next(
+        (parameter for parameter in events_operation.get("parameters", [])
+         if parameter.get("name") == "Sec-WebSocket-Protocol"),
+        None,
+    )
+    require(subprotocol is not None and
+            subprotocol.get("schema", {}).get("const") == "transferiq.v1",
+            "WebSocket handshake must require transferiq.v1")
+    upgrade = events_operation.get("responses", {}).get("101", {})
+    require(upgrade.get("headers", {}).get("Sec-WebSocket-Protocol", {})
+            .get("schema", {}).get("const") == "transferiq.v1",
+            "WebSocket 101 response must confirm transferiq.v1")
+
     # The runtime test plan is part of the contract's security traceability.
+    require(EVENTS_PATH.exists(), "WebSocket event contract is missing")
+    events_contract = EVENTS_PATH.read_text(encoding="utf-8")
+    for event_term in ("snapshot barrier", "replay", "backpressure", "EVT-01", "EVT-12"):
+        require(event_term.lower() in events_contract.lower(),
+                f"WebSocket event contract is missing {event_term}")
     require(PLAN_PATH.exists(), "Security acceptance-test plan is missing")
     plan = PLAN_PATH.read_text(encoding="utf-8")
     for test_id in ("AUTH-01", "AUTH-13", "FS-01", "FS-08", "CRED-01",
