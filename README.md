@@ -3254,3 +3254,8 @@ Added `research/transfer-history-and-audit.md` defining separate job history, op
 ## PWA interface and interaction system
 
 Added `research/pwa-interface-and-ux.md` defining the responsive application shell, desktop dual-pane and mobile layouts, local/remote engine identity, file-pane interactions, transfer confirmation, Site Manager trust surfaces, queue/activity views, settings, accessibility and offline behaviour, with UI-01–UI-18 acceptance tests. This is a UX contract, not a completed visual design or implemented PWA.
+
+
+## Installation, packaging and update lifecycle
+
+Added `research/installation-packaging-and-updates.md` defining per-user Windows/Linux/macOS deployment, optional managed service modes, signed release channels, engine/API compatibility, staged verified updates, transfer-safe restarts, rollback boundaries, uninstall/data preservation and supply-chain controls. Includes PK-01–PK-18 acceptance tests. This remains a design contract; no installer or updater is claimed implemented.
