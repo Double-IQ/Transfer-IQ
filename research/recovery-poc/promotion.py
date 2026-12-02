@@ -296,6 +296,13 @@ def recover_interrupted_promotion(root: str | Path) -> Path:
     # the original verified candidate, not every subsequent mutable DB state.
 
     journal_path = root / "restore-journal.json"
+    if not journal_path.exists() and not journal_path.is_symlink():
+        # Every pointer publication is preceded by a durable SWAP_STARTED
+        # journal. A missing journal therefore cannot be treated as a clean
+        # first-install state: the pointer may have switched, but its
+        # activation record has been lost. Preserve the validated active DB
+        # and fail closed rather than silently declaring recovery complete.
+        raise PromotionError("restore journal is missing; manual recovery is required")
     if journal_path.exists() or journal_path.is_symlink():
         try:
             journal = _read_metadata_json(root, "restore-journal.json", "restore journal")
