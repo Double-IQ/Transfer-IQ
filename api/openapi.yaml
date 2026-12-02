@@ -900,9 +900,6 @@ components:
           minLength: 43
           maxLength: 43
           pattern: "^[A-Za-z0-9_-]{43}$"
-          writeOnly: true
-          description: One-time 256-bit random base64url setup capability issued out of band by the engine; five-minute expiry and atomic single-use consumption.
-      required: [password, setup_proof]
     LoginRequest:
       type: object
       additionalProperties: false
