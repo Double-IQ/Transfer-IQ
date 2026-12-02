@@ -359,14 +359,14 @@ import os, sys, time
 from pathlib import Path
 import promotion
 root, candidate, signal = map(Path, sys.argv[1:4])
-original = promotion.os.replace
-def intercepted(source, destination):
-    original(source, destination)
+original = promotion._replace_path
+def intercepted(source, destination, *, replace_existing=False):
+    original(source, destination, replace_existing=replace_existing)
     if Path(destination).name == "db-two" and Path(source).name.startswith(".staging-"):
         signal.write_text("published", encoding="utf-8")
         while True:
             time.sleep(1)
-promotion.os.replace = intercepted
+promotion._replace_path = intercepted
 promotion.promote_database(root, "db-two", candidate)
 """
     env = os.environ.copy()
@@ -691,10 +691,10 @@ def test_atomic_metadata_replace_failure_preserves_previous_file_and_cleans_temp
     original = {"version": "db-old", "sha256": "a" * 64}
     destination.write_text(json.dumps(original), encoding="utf-8")
 
-    def fail_replace(source, target):
+    def fail_replace(source, target, *, replace_existing=False):
         raise OSError("injected atomic replace failure")
 
-    monkeypatch.setattr(promotion.os, "replace", fail_replace)
+    monkeypatch.setattr(promotion, "_replace_path", fail_replace)
     with pytest.raises(OSError, match="atomic replace failure"):
         promotion._atomic_json(
             destination, {"version": "db-new", "sha256": "b" * 64},
