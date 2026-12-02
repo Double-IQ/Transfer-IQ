@@ -1027,3 +1027,34 @@ RestoreCoordinator(lock, DatabaseHandleRegistry()).restore(
             child.stdout.close()
         if child.stderr:
             child.stderr.close()
+
+
+def test_restore_timeout_is_one_total_budget_across_all_stages(tmp_path: Path) -> None:
+    import time
+    root, old_source, new_source = tmp_path / "store", tmp_path / "old.sqlite", tmp_path / "new.sqlite"
+    make_db(old_source, "old")
+    make_db(new_source, "new")
+    promote_database(root, "db-old", old_source)
+    calls = []
+
+    def slow_shutdown(timeout: float) -> bool:
+        calls.append(("shutdown", timeout))
+        time.sleep(0.07)
+        return True
+
+    def external_closed(timeout: float) -> bool:
+        calls.append(("external", timeout))
+        time.sleep(0.07)
+        return True
+
+    coordinator = RestoreCoordinator(tmp_path / "engine.lock", DatabaseHandleRegistry())
+    with pytest.raises(RestoreCoordinationError, match="deadline expired"):
+        coordinator.restore(
+            root, "db-new", new_source,
+            stop_workers=slow_shutdown,
+            wait_external_handles_closed=external_closed,
+            timeout=0.1,
+        )
+    assert [name for name, _ in calls] == ["shutdown", "external"]
+    assert calls[1][1] < calls[0][1]
+    assert read_marker(active_database(root)) == "old"
