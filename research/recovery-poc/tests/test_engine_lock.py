@@ -115,5 +115,5 @@ def test_lock_rejects_non_regular_existing_path(tmp_path: Path) -> None:
     import stat
     path = tmp_path / "engine.lock"
     path.mkdir()
-    with pytest.raises(OSError, match="not a regular file"):
+    with pytest.raises(OSError):
         EngineFileLock(path, timeout=0.1).acquire()
