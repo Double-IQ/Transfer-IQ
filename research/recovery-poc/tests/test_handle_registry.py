@@ -858,3 +858,63 @@ RestoreCoordinator(lock, DatabaseHandleRegistry()).restore(
         assert connection.execute(
             "SELECT value FROM marker WHERE value='committed-before-kill'"
         ).fetchone()
+
+
+def test_killed_worker_during_uncommitted_wal_transaction_recovers_committed_state_only(
+    tmp_path: Path,
+) -> None:
+    import subprocess
+    root, old_source, new_source = tmp_path / "store", tmp_path / "old.sqlite", tmp_path / "new.sqlite"
+    make_db(old_source, "old")
+    make_db(new_source, "new")
+    promote_database(root, "db-old", old_source)
+    old_path = active_database(root)
+    ready = tmp_path / "inside-write-transaction"
+    worker_code = """
+import sqlite3, sys, time
+from pathlib import Path
+database, ready = map(Path, sys.argv[1:3])
+connection = sqlite3.connect(database)
+connection.execute("PRAGMA journal_mode=WAL")
+connection.execute("PRAGMA wal_autocheckpoint=0")
+connection.execute("INSERT INTO marker VALUES ('committed-before-active-transaction')")
+connection.commit()
+connection.execute("BEGIN IMMEDIATE")
+connection.execute("INSERT INTO marker VALUES ('uncommitted-at-crash')")
+ready.write_text("transaction open", encoding="utf-8")
+while True:
+    time.sleep(1)
+"""
+    worker = subprocess.Popen(
+        [sys.executable, "-c", worker_code, str(old_path), str(ready)],
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+    )
+    try:
+        _wait_for_file(ready, worker)
+        wal_path = Path(str(old_path) + "-wal")
+        shm_path = Path(str(old_path) + "-shm")
+        assert wal_path.exists() and wal_path.stat().st_size > 0
+        assert shm_path.exists()
+        worker.kill()
+        worker.wait(timeout=10)
+
+        # Startup validation must let SQLite recover its own DB/WAL/SHM state.
+        # The application never unlinks one sidecar independently.
+        recovered = recover_interrupted_promotion(root)
+        assert recovered == old_path
+        with sqlite3.connect(recovered) as connection:
+            values = {row[0] for row in connection.execute("SELECT value FROM marker")}
+        assert "old" in values
+        assert "committed-before-active-transaction" in values
+        assert "uncommitted-at-crash" not in values
+
+        promoted = promote_database(root, "db-new", new_source)
+        assert read_marker(promoted) == "new"
+    finally:
+        if worker.poll() is None:
+            worker.kill()
+            worker.wait(timeout=10)
+        if worker.stdout:
+            worker.stdout.close()
+        if worker.stderr:
+            worker.stderr.close()
