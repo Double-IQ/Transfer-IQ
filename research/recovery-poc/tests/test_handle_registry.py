@@ -422,3 +422,116 @@ def test_wal_checkpoint_truncate_waits_for_reader_handle_to_close(tmp_path: Path
         writer.close()
     with sqlite3.connect(database) as connection:
         assert connection.execute("SELECT value FROM marker WHERE value='after-reader-snapshot'").fetchone()
+
+
+def test_unconfirmed_worker_exit_blocks_promotion_and_preserves_committed_wal(tmp_path: Path) -> None:
+    import subprocess
+    root, old_source, new_source = tmp_path / "store", tmp_path / "old.sqlite", tmp_path / "new.sqlite"
+    make_db(old_source, "old")
+    make_db(new_source, "new")
+    promote_database(root, "db-old", old_source)
+    old_path = active_database(root)
+    ready = tmp_path / "shutdown-boundary-ready"
+    worker_code = """
+import sqlite3, sys, time
+from pathlib import Path
+database, ready = map(Path, sys.argv[1:3])
+connection = sqlite3.connect(database)
+connection.execute("PRAGMA journal_mode=WAL")
+connection.execute("PRAGMA wal_autocheckpoint=0")
+connection.execute("INSERT INTO marker VALUES ('committed-before-shutdown')") 
+connection.commit()
+ready.write_text("ready", encoding="utf-8")
+while True:
+    time.sleep(1)
+"""
+    worker = subprocess.Popen(
+        [sys.executable, "-c", worker_code, str(old_path), str(ready)],
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+    )
+    coordinator = RestoreCoordinator(tmp_path / "engine.lock", DatabaseHandleRegistry())
+    try:
+        _wait_for_file(ready, worker)
+        wal_path = Path(str(old_path) + "-wal")
+        assert wal_path.exists() and wal_path.stat().st_size > 0
+
+        def shutdown_not_confirmed(timeout: float) -> bool:
+            worker.kill()
+            worker.wait(timeout=10)
+            return False
+
+        with pytest.raises(RestoreCoordinationError, match="worker shutdown"):
+            coordinator.restore(
+                root, "db-new", new_source,
+                stop_workers=shutdown_not_confirmed,
+                wait_external_handles_closed=lambda timeout: True,
+                timeout=2,
+            )
+
+        assert active_database(root) == old_path
+        recovered = recover_interrupted_promotion(root)
+        assert recovered == old_path
+        with sqlite3.connect(recovered) as connection:
+            values = {row[0] for row in connection.execute("SELECT value FROM marker")}
+        assert "old" in values
+        assert "committed-before-shutdown" in values
+    finally:
+        if worker.poll() is None:
+            worker.kill()
+            worker.wait(timeout=10)
+        if worker.stdout:
+            worker.stdout.close()
+        if worker.stderr:
+            worker.stderr.close()
+
+
+@pytest.mark.parametrize("interrupt_at", ["after_pointer", "after_version_publish"])
+def test_restore_journal_recovery_is_idempotent_across_restarts(
+    tmp_path: Path, interrupt_at: str
+) -> None:
+    root, old_source, new_source = tmp_path / "store", tmp_path / "old.sqlite", tmp_path / "new.sqlite"
+    make_db(old_source, "old")
+    make_db(new_source, "new")
+    promote_database(root, "db-old", old_source)
+
+    with pytest.raises(RuntimeError, match="injected interruption"):
+        promote_database(root, "db-new", new_source, interrupt_at=interrupt_at)
+
+    # Repeated startup recovery must converge on the same verified active DB.
+    first = recover_interrupted_promotion(root)
+    second = recover_interrupted_promotion(root)
+    third = recover_interrupted_promotion(root)
+    assert first == second == third == active_database(root)
+    expected = "new" if interrupt_at == "after_pointer" else "old"
+    assert read_marker(first) == expected
+
+
+def test_restore_journal_recovers_after_pointer_swap_before_complete_with_wal_sidecars(
+    tmp_path: Path,
+) -> None:
+    root, old_source, new_source = tmp_path / "store", tmp_path / "old.sqlite", tmp_path / "new.sqlite"
+    make_db(old_source, "old")
+    make_db(new_source, "new")
+    promote_database(root, "db-old", old_source)
+    old_path = active_database(root)
+
+    # Leave committed WAL data on the old version, as can happen immediately
+    # before a restore process is terminated at the promotion boundary.
+    connection = sqlite3.connect(old_path)
+    connection.execute("PRAGMA journal_mode=WAL")
+    connection.execute("PRAGMA wal_autocheckpoint=0")
+    connection.execute("INSERT INTO marker VALUES ('old-version-wal-commit')")
+    connection.commit()
+    connection.close()
+
+    with pytest.raises(RuntimeError, match="after active pointer swap"):
+        promote_database(root, "db-new", new_source, interrupt_at="after_pointer")
+
+    new_path = recover_interrupted_promotion(root)
+    assert new_path == active_database(root)
+    assert read_marker(new_path) == "new"
+    # The retired DB and its sidecars are not independently deleted by recovery.
+    with sqlite3.connect(old_path) as connection:
+        assert connection.execute(
+            "SELECT value FROM marker WHERE value='old-version-wal-commit'"
+        ).fetchone()
