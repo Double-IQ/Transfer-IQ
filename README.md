@@ -1574,6 +1574,136 @@ Keep the existing proposed entities, with these relationships and rules:
 - Use foreign keys and constraints. State transition + version + audit metadata commit atomically. Worker progress is version/lease checked.
 - Do not introduce a separate event-sourcing platform or message broker for v1 without measured need. SQLite plus transactional records/outbox-style publication is the simpler candidate; exact event durability/replay remains open.
 
+
+#### 2.7A SQLite persistence schema — entities, constraints and migrations (2026-12-02)
+
+**Status:** IN PROGRESS — logical schema proposal. This is a design specification, not an applied migration or tested database. SQLite is the v1 persistence candidate for a single engine host. It is not a shared multi-host database and its WAL database must remain on a supported local filesystem.
+
+##### 1. Storage principles
+
+- One engine deployment owns one SQLite database. A database file is never shared by multiple engine hosts over a network filesystem.
+- Use SQLite foreign keys on every connection, WAL mode where supported, a deliberate synchronous/durability setting, bounded busy timeout and short write transactions. Verify actual settings at startup and expose safe diagnostics.
+- Store UTC timestamps in one consistent representation (integer Unix milliseconds is the proposed canonical storage form); convert to RFC3339 UTC at the API boundary. Never compare locale-formatted timestamps.
+- Use opaque random text IDs for externally addressable records. Do not expose sequential SQLite row IDs as API identifiers.
+- Store enums as constrained text values with explicit application/schema versioning. Do not use SQLite ENUM assumptions.
+- Store paths as root IDs plus validated relative paths, never as arbitrary client-supplied absolute paths.
+- Store credential references as opaque provider/key identifiers only. Passwords, private keys, passphrases and session/lease raw tokens are never stored in ordinary tables.
+- Add `created_at`, `updated_at` and, where mutable concurrency matters, integer `version` fields. Use optimistic version checks for API commands and state changes.
+- Prefer restrictive foreign keys and explicit deletion workflows. Do not cascade-delete active jobs, attempts, audit evidence or credentials as an incidental side effect of deleting a connection.
+
+##### 2. Proposed tables
+
+The table list below is the v1 logical baseline. Exact SQL types, ID lengths and constraints must be fixed in the first migration review.
+
+| Table | Key fields | Purpose and rules |
+|---|---|---|
+| `schema_migrations` | `version` PK, `applied_at`, `checksum` | Ordered migration ledger; reject checksum mismatch or a database newer than the engine |
+| `engine_metadata` | `key` PK, `value`, `updated_at` | Engine instance/deployment metadata and recovery markers; no secrets |
+| `owners` | `owner_id` PK, `password_hash`, `created_at`, `updated_at`, `version` | Single owner identity; store only a slow password hash and account lifecycle metadata |
+| `sessions` | `session_id` PK, `owner_id` FK, `token_hash` UNIQUE, `created_at`, `last_seen_at`, `idle_expires_at`, `absolute_expires_at`, `revoked_at`, `rotated_from_session_id` | Session lifecycle; never store raw cookie/bearer tokens |
+| `connection_profiles` | `connection_id` PK, `owner_id` FK, `name`, `protocol`, `host`, `port`, `username`, `credential_ref`, `host_trust_ref`, `settings_json`, `created_at`, `updated_at`, `version`, `deleted_at` | Non-secret FTP/explicit-FTPS/SFTP settings; secrets and SSH trust material live in their dedicated providers |
+| `filesystem_roots` | `root_id` PK, `owner_id` FK, `display_name`, `engine_path_ref`, `permissions`, `created_at`, `updated_at`, `version`, `disabled_at` | Registered local roots; sensitive resolved OS paths are engine-controlled and must not be exposed unnecessarily |
+| `transfer_jobs` | `job_id` PK, `owner_id` FK, `source_kind`, `source_root_id` FK nullable, `source_connection_id` FK nullable, `source_relative_path`, `destination_kind`, `destination_root_id` FK nullable, `destination_connection_id` FK nullable, `destination_relative_path`, `direction`, `conflict_policy`, `verification_policy`, `state`, `state_reason`, `state_version`, `current_attempt_id` nullable, `created_at`, `updated_at`, `completed_at`, `deleted_at` | Durable user intent and current summary; must not contain passwords, lease tokens or transient worker state |
+| `transfer_attempts` | `attempt_id` PK, `job_id` FK, `attempt_number`, `state`, `started_at`, `ended_at`, `bytes_confirmed`, `bytes_read`, `bytes_written`, `total_bytes`, `source_identity_json`, `staging_identity_json`, `verification_json`, `finalisation_json`, `failure_code`, `failure_detail_redacted`, `created_at` | Immutable attempt history except bounded progress/checkpoint summary updates; unique attempt number per job |
+| `worker_leases` | `lease_id` PK, `job_id` FK, `attempt_id` FK, `worker_id`, `generation`, `token_hash`, `issued_at`, `expires_at`, `last_heartbeat_at`, `released_at`, `revoked_at`, `release_reason` | Lease/fencing history; raw token exists only in protected worker IPC memory; at most one current lease per job |
+| `transfer_checkpoints` | `checkpoint_id` PK, `job_id` FK, `attempt_id` FK, `lease_id` FK, `sequence`, `confirmed_offset`, `source_identity_json`, `staging_identity_json`, `resume_capability`, `created_at` | Append-only safe recovery points; checkpoint is evidence, not an unconditional promise that a remote server supports resume |
+| `job_commands` | `command_id` PK, `job_id` FK, `owner_id` FK, `command_type`, `idempotency_key`, `expected_state_version`, `status`, `requested_at`, `acknowledged_at`, `result_code`, `result_detail_redacted` | Durable pause/resume/cancel/retry/conflict commands; unique idempotency key within owner/operation scope |
+| `job_events` | `event_id` PK, `job_id` FK, `attempt_id` nullable FK, `sequence`, `event_type`, `payload_json`, `created_at` | Ordered durable job history and reconnect cursor; payload schema-versioned, bounded and secret-free |
+| `event_outbox` | `outbox_id` PK, `event_id` UNIQUE FK, `published_at`, `attempt_count`, `next_attempt_at` | Transactional publication queue; state and event commit together, publisher retries without losing committed state |
+| `api_idempotency` | `owner_id` FK, `scope`, `idempotency_key`, `request_hash`, `response_status`, `response_body`, `resource_id`, `created_at`, `expires_at` | Prevent duplicate create/command effects after client retries; reject key reuse with a different request hash |
+| `audit_events` | `audit_id` PK, `owner_id` nullable FK, `actor_type`, `action`, `resource_type`, `resource_id`, `outcome`, `redacted_detail_json`, `created_at` | Security-sensitive actions and administrative changes; append-only to application roles |
+| `owner_settings` | `owner_id` FK, `setting_key`, `value_json`, `updated_at`, `version` | Owner preferences; allowlisted keys and validated values only |
+| `engine_settings` | `setting_key` PK, `value_json`, `updated_at`, `version` | Deployment/operational settings distinct from owner preferences; secrets excluded |
+
+**Nullable endpoint rule:** each source/destination endpoint must have exactly one valid representation for its kind: local endpoint references a registered root and relative path; remote endpoint references a connection and remote path. Enforce this in application validation and, where practical, SQLite CHECK constraints. Do not permit both or neither. The same endpoint may not be inferred from an untrusted absolute path.
+
+**Connection deletion:** use soft deletion/disablement while referenced by active jobs or retained history. A connection may be permanently removed only after active jobs are stopped/reassigned and its credential/trust references are safely retired. Historical attempts retain a non-secret connection snapshot sufficient for audit, not the live secret.
+
+##### 3. Constraints and indexes
+
+Required uniqueness and integrity rules:
+
+- Unique `sessions.token_hash`; index active sessions by owner and expiry.
+- Unique `transfer_attempts(job_id, attempt_number)`.
+- Unique `worker_leases(job_id, generation)`; index active leases by expiry and worker ID. Enforce at most one unreleased/unrevoked lease per job using a partial unique index where supported, plus transactional claim logic.
+- Unique `transfer_checkpoints(attempt_id, sequence)`; index latest checkpoint by attempt and descending sequence.
+- Unique `job_events(job_id, sequence)`; index global event cursor by event ID/time if the chosen cursor requires it.
+- Unique `job_commands(owner_id, command_type, idempotency_key)` or a clearly defined owner/scope/key tuple; document command key retention.
+- Unique `api_idempotency(owner_id, scope, idempotency_key)`.
+- Index `transfer_jobs(owner_id, state, updated_at)`, `transfer_jobs(state, created_at)`, and `transfer_jobs(current_attempt_id)`.
+- Index attempts by `job_id, attempt_number`; audit by `created_at` and `resource_type, resource_id`; outbox by `published_at, next_attempt_at`.
+- Foreign-key indexes for every frequently joined FK. Add CHECK constraints for non-negative byte counts, valid direction/protocol/state values, timestamp ordering where feasible and valid boolean representations.
+- All owner-scoped queries include owner ID even when the resource ID is globally random. Random IDs are not authorisation.
+
+##### 4. Transaction boundaries
+
+Keep every transaction short; never hold a database transaction while performing network I/O, hashing a large file, waiting for a worker or streaming bytes.
+
+| Operation | Atomic database work |
+|---|---|
+| Create connection | Validate owner and protocol; insert profile and audit event; credential provider write is coordinated as a separate operation with compensating cleanup if DB commit fails |
+| Create transfer | Validate endpoints/policies; insert job, initial event and idempotency response in one transaction |
+| Claim job | Conditional claim, attempt creation, lease generation/token hash, state/version update and event/outbox insert in one transaction |
+| Worker progress | Validate lease/generation/sequence; update attempt/job summary and append checkpoint/event only at checkpoint cadence |
+| Pause/cancel | Persist command and state intent plus event/outbox before dispatching IPC |
+| Worker acknowledgement | Validate current lease; update command, attempt and job state; append event/outbox atomically |
+| Finalisation intent | Persist intent/state and event before external rename/commit |
+| Completion | After external outcome is independently checked, commit final state, attempt evidence, event and outbox atomically |
+| Session rotation/revocation | Insert/revoke session rows and audit event atomically |
+| Delete connection/root | Check references and active jobs, soft-delete/disable and audit; provider cleanup follows with reconciliation for orphaned secrets |
+
+External credential stores and remote filesystems cannot participate in a SQLite transaction. Use explicit compensating actions and reconciliation records; never pretend these operations are atomic across systems.
+
+##### 5. State, event and history retention
+
+- `transfer_jobs` is the current queryable summary; `transfer_attempts` and `job_events` preserve execution history.
+- State transitions append an event in the same transaction as the state/version update. Event sequence is monotonic per job and allocated under that transaction.
+- The outbox publisher may deliver more than once. Consumers deduplicate by event ID; publication is at-least-once, not exactly-once.
+- Do not publish an event before its transaction commits. If publication fails, retry from the outbox.
+- Keep active jobs, unresolved attention cases, active leases, required checkpoints and unpublished outbox rows regardless of age.
+- Proposed retention baseline remains provisional: completed job/attempt detail 90 days; audit events 180 days; outbox rows removed only after confirmed publication and safety window; checkpoints compacted only after terminal state and retention policy permits. User must be able to configure retention within safe minimums.
+- Delete/compact history in bounded batches to avoid long write locks. Back up before destructive retention migrations or large compaction.
+- Do not store full directory listings, file contents, transfer payloads or secrets in event JSON.
+
+##### 6. Migration and startup policy
+
+1. First database creation applies the ordered baseline migration in a transaction where SQLite supports the operation.
+2. Each migration has a monotonically increasing version and checksum. Record it only after successful application.
+3. Startup obtains the engine's exclusive migration lock, reads the migration ledger and applies pending migrations before accepting API traffic or scheduling workers.
+4. Before a destructive or non-trivial upgrade, create and verify a SQLite online backup. Backup metadata records database schema version and engine version.
+5. If the database schema is newer than the running engine, stop safely; never attempt a downgrade or silently ignore unknown columns.
+6. If a migration fails, roll back where transactional, preserve the pre-upgrade backup, stop startup and provide actionable diagnostics without leaking data.
+7. Migrations must be forward-only in production. Rollback means restore a verified backup or ship a corrective forward migration.
+8. Test migrations from an empty database and every supported prior schema version, including interrupted upgrade and restore.
+9. Run integrity and foreign-key checks during controlled diagnostics/maintenance; do not run expensive full checks on every ordinary request.
+10. Schema changes must include migration tests, data-preservation tests and documented backup/restore compatibility.
+
+##### 7. Backup and restore model
+
+- Use SQLite's online backup API or a coordinated clean shutdown; do not copy only the main database file while WAL writes are active.
+- Back up the SQLite database and secret-store material separately. A database backup without the corresponding recoverable credential provider may restore profiles whose credentials are unavailable; surface these as requiring credential repair.
+- Encrypt backups at rest, restrict access and verify backup integrity on a schedule. Never include secrets in backup filenames or logs.
+- Restore sequence: stop engine/workers; restore database; restore or reconnect the secret provider; validate schema/integrity/foreign keys; revoke all prior sessions; fence all old worker leases; reconcile in-flight jobs and finalisation intents; then resume scheduling.
+- Never replay old worker leases after restore. Generate a new engine instance identity and new lease generations.
+- Provisional recovery objectives remain RPO based on last verified backup and RTO target of four hours; validate with timed restore drills before making commitments.
+
+##### 8. Required schema and recovery tests
+
+- Fresh database creation and migration ledger checksum validation.
+- Upgrade from every supported schema version; interrupted migration and backup restore.
+- Foreign-key enforcement on every connection; owner isolation on every resource query.
+- Two schedulers concurrently claiming one job; partial unique lease constraint and transaction prevent double ownership.
+- Duplicate idempotency key with same request returns the original result; different request hash is rejected.
+- State transition, event and outbox insert commit or roll back together.
+- Crash between finalisation intent, filesystem rename and completion transaction; reconciliation produces correct outcome.
+- Worker lease expiry/reassignment rejects stale generation progress.
+- WAL checkpoint, backup during active reads/writes, restore with active/expired leases and integrity checks.
+- Retention compaction never deletes active jobs, unresolved attention cases or unpublished events.
+- Database busy/locked/full/read-only/corrupt conditions fail safely with bounded retries and diagnostics.
+- Secret references remain opaque; deleting/replacing credentials and restoring a DB without provider backup are handled explicitly.
+
+**Open decisions:** exact DDL and ID encoding; JSON versus normalised columns for protocol-specific options and snapshots; event cursor strategy; outbox delivery guarantees and retention; SQLite synchronous mode and checkpoint policy per platform; encryption/key custody for backups; credential-store orphan reconciliation; and retention defaults. Resolve these in the first schema migration review and prototype. No migration has been applied and no schema test has been run by this design update.
+
 #### 2.8 Security and failure invariants
 
 1. Every API operation checks session, owner and resource-level authorisation.
@@ -1614,11 +1744,12 @@ Phase 2 is not complete until:
 - Protocol, credential, filesystem, persistence and worker interfaces have explicit inputs, outputs, error categories and cancellation behaviour.
 - Worker leasing/fencing, IPC authentication, heartbeat, progress checkpoint, pause/cancel acknowledgement, process termination and restart/finalisation reconciliation are specified and testable.
 - Data ownership, transaction boundaries and recovery responsibilities are unambiguous.
+- A versioned SQLite schema, required constraints/indexes, idempotency/event persistence, migration policy and backup/restore procedure are specified and testable.
 - Threat model controls map to specific enforcing components and test cases.
 - Open decisions are recorded with evidence required; no Phase 1 candidate is silently promoted to confirmed.
 - The design is reviewed for scope and complexity before Phase 3 UX and Phase 4 implementation foundation.
 
-**Current limitation:** This is a first architecture baseline. Exact schemas, edge-case sequence diagrams, worker IPC format, pagination/filter semantics and complete error catalogue remain to be specified. No production API, database schema or engine component has been implemented or tested by this design update.
+**Current limitation:** This is an architecture baseline. Logical SQLite entities, relationships, constraints, indexes, transaction boundaries and migration/backup policies are now drafted in §2.7A; executable DDL, edge-case sequence diagrams, remaining route schemas, pagination/filter semantics and complete error catalogue still require review. No production API, database migration or engine component has been implemented or tested by this design update.
 
 ## Phase 3 — UX and visual design
 
@@ -2015,7 +2146,7 @@ Transfer-IQ/
 | P2.2 | Common protocol adapter contract | IN PROGRESS | Capability-based logical interface drafted; refine after independent server interoperability evidence |
 | P2.3 | HTTP API routes, schemas and error contract | IN PROGRESS | Detailed conventions, connection/listing/transfer/command schemas, pagination, idempotency, status codes and error catalogue drafted in §2.5A; review and complete remaining route schemas |
 | P2.4 | WebSocket events and reconnect contract | IN PROGRESS | Authenticated event envelope, committed-event rule and snapshot-first recovery drafted; replay mechanism remains open |
-| P2.5 | Data model and entity relationships | IN PROGRESS | Ownership, references, attempts and transaction boundaries clarified; exact schema/migrations remain open |
+| P2.5 | Data model and entity relationships | IN PROGRESS | Logical SQLite tables, relationships, constraints, indexes, transaction boundaries, migration and backup/restore policy drafted in §2.7A; review exact DDL and test migrations |
 | P2.6 | Transfer state machine and legal transitions | IN PROGRESS | API command mapping in §2.5A and worker pause/cancel/finalisation acknowledgement in §2.5B; complete edge-case transition review |
 | P2.7 | Local and remote trust boundaries | RESEARCHING | Phase 1 architecture/security research incorporated; validate with browser and deployment tests |
 | P2.8 | Threat model and component-level controls | IN PROGRESS | Security invariants mapped to enforcing components; build traceability to security test cases |
