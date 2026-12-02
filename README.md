@@ -3137,3 +3137,10 @@ Recovery now treats a missing restore journal as an unrecoverable metadata-integ
 
 
 Added post-pointer corruption coverage for the restore journal. Tests now simulate empty, truncated JSON, truncated phase fields, and structurally invalid journal content after `active.json` has switched to the new database. Recovery must fail closed while preserving the exact active pointer bytes and both old and new database versions. The missing-journal policy and malformed-journal policy are therefore both exercised on the post-switch side of the boundary. Test commit `2c3305d` is committed; cross-platform CI is pending. No automatic journal reconstruction or hard power-loss guarantee is claimed.
+
+
+### Promotion publication-order review
+
+Reviewed the metadata sequence in `promotion.py`: write and sync the `CANDIDATE_VERIFIED` journal, publish the verified version directory, write and sync `SWAP_STARTED`, atomically replace `active.json`, then write and sync `COMPLETE`. The atomic active-pointer replacement is the commit point: before it, the previous database remains active; after it, recovery must retain and validate the new database. Reordering the journal after the pointer would make the crash window less safe, not more safe.
+
+Added end-to-end failure-injection tests for failures while publishing `SWAP_STARTED`, while replacing `active.json`, and while publishing `COMPLETE`. They assert recovery chooses the old database before pointer publication and the new database after pointer publication, while preserving the old version. This tests atomic publication failures, not sudden power-loss durability. Directory fsync is still platform-dependent; the Windows implementation currently has no directory-fsync equivalent, so cross-platform durability remains an explicit gate. The journal remains required evidence under the current fail-closed policy; this review does not relax missing/corrupt-journal handling.
