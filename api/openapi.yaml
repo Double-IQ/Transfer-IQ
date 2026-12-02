@@ -1,0 +1,1196 @@
+openapi: 3.1.0
+info:
+  title: TransferIQ Engine API
+  version: 0.1.0
+  summary: Versioned API for the TransferIQ PWA and persistent transfer engine.
+  description: |
+    Design baseline for TransferIQ v1. This specification describes intended
+    contracts only; it does not assert that routes are implemented or tested.
+    The engine is the authority for identity, filesystem access, transfer state,
+    protocol policy, credentials and worker execution.
+  license:
+    name: Proprietary
+servers:
+  - url: http://127.0.0.1:8765/api/v1
+    description: Proposed local-engine origin; production port and TLS arrangement remain configurable.
+  - url: https://engine.example.invalid/api/v1
+    description: Placeholder for a remotely hosted engine. Replace before deployment.
+tags:
+  - name: Authentication
+  - name: Connections
+  - name: Files
+  - name: Transfers
+  - name: Settings
+  - name: Engine
+  - name: Diagnostics
+security:
+  - sessionCookie: []
+paths:
+  /auth/setup:
+    post:
+      tags: [Authentication]
+      operationId: setupOwner
+      security: []
+      summary: Create the first owner using a one-time trusted setup capability.
+      description: Available only before an owner exists; not a public registration endpoint.
+      x-transferiq-access: trusted-first-run-only
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SetupRequest' }
+      responses:
+        '201':
+          description: Owner created and session issued.
+          headers:
+            Set-Cookie: { $ref: '#/components/headers/SessionCookie' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OwnerSessionResponse' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /auth/login:
+    post:
+      tags: [Authentication]
+      operationId: login
+      security: []
+      summary: Authenticate the single owner.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/LoginRequest' }
+      responses:
+        '200':
+          description: Authenticated; session cookie is set.
+          headers:
+            Set-Cookie: { $ref: '#/components/headers/SessionCookie' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OwnerSessionResponse' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /auth/logout:
+    post:
+      tags: [Authentication]
+      operationId: logout
+      security: [{ sessionCookie: [], csrfHeader: [] }]
+      responses:
+        '204': { description: Session revoked and cookie cleared. }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /auth/session:
+    get:
+      tags: [Authentication]
+      operationId: getSession
+      responses:
+        '200':
+          description: Safe session and owner metadata.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OwnerSessionResponse' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /auth/session/rotate:
+    post:
+      tags: [Authentication]
+      operationId: rotateSession
+      security: [{ sessionCookie: [], csrfHeader: [] }]
+      responses:
+        '200':
+          description: Session token rotated; replacement cookie set.
+          headers:
+            Set-Cookie: { $ref: '#/components/headers/SessionCookie' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OwnerSessionResponse' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /auth/password/change:
+    post:
+      tags: [Authentication]
+      operationId: changePassword
+      security: [{ sessionCookie: [], csrfHeader: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PasswordChangeRequest' }
+      responses:
+        '204': { description: Password changed; other sessions revoked and current session rotated. }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+  /connections:
+    get:
+      tags: [Connections]
+      operationId: listConnections
+      parameters: [{ $ref: '#/components/parameters/Limit' }, { $ref: '#/components/parameters/Cursor' }]
+      responses:
+        '200':
+          description: Owner-scoped connection profiles.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ConnectionListResponse' }
+    post:
+      tags: [Connections]
+      operationId: createConnection
+      security: [{ sessionCookie: [], csrfHeader: [], idempotencyKey: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ConnectionCreateRequest' }
+      responses:
+        '201':
+          description: Profile created; secret is stored by the credential provider and never echoed.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ConnectionResponse' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+  /connections/{connection_id}:
+    parameters: [{ $ref: '#/components/parameters/ConnectionId' }]
+    get:
+      tags: [Connections]
+      operationId: getConnection
+      responses:
+        '200':
+          description: Safe connection profile.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ConnectionResponse' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    patch:
+      tags: [Connections]
+      operationId: updateConnection
+      security: [{ sessionCookie: [], csrfHeader: [] }]
+      parameters: [{ $ref: '#/components/parameters/IfMatch' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ConnectionPatchRequest' }
+      responses:
+        '200':
+          description: Updated profile.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ConnectionResponse' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '412': { $ref: '#/components/responses/PreconditionFailed' }
+    delete:
+      tags: [Connections]
+      operationId: deleteConnection
+      security: [{ sessionCookie: [], csrfHeader: [] }]
+      parameters: [{ $ref: '#/components/parameters/IfMatch' }]
+      responses:
+        '204': { description: Connection disabled or safely removed. }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /connections/{connection_id}/credential:
+    parameters: [{ $ref: '#/components/parameters/ConnectionId' }]
+    post:
+      tags: [Connections]
+      operationId: replaceConnectionCredential
+      security: [{ sessionCookie: [], csrfHeader: [], idempotencyKey: [] }]
+      description: Secret is accepted once over authenticated TLS and is never returned or logged.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CredentialReplaceRequest' }
+      responses:
+        '200':
+          description: Credential replacement result without secret material.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CredentialStatus' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+    delete:
+      tags: [Connections]
+      operationId: deleteConnectionCredential
+      security: [{ sessionCookie: [], csrfHeader: [] }]
+      responses:
+        '204': { description: Credential retired after active-use checks. }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /connections/{connection_id}/test:
+    parameters: [{ $ref: '#/components/parameters/ConnectionId' }]
+    post:
+      tags: [Connections]
+      operationId: testConnection
+      security: [{ sessionCookie: [], csrfHeader: [], idempotencyKey: [] }]
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ConnectionTestRequest' }
+      responses:
+        '202':
+          description: Test job accepted.
+          headers:
+            Location: { schema: { type: string, format: uri-reference } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AsyncOperationResponse' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /connections/{connection_id}/trust:
+    parameters: [{ $ref: '#/components/parameters/ConnectionId' }]
+    get:
+      tags: [Connections]
+      operationId: getConnectionTrust
+      responses:
+        '200':
+          description: Safe host-trust summary.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TrustSummary' }
+  /connections/{connection_id}/trust/ssh-host-key:
+    parameters: [{ $ref: '#/components/parameters/ConnectionId' }]
+    post:
+      tags: [Connections]
+      operationId: trustSshHostKey
+      security: [{ sessionCookie: [], csrfHeader: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SshHostKeyTrustRequest' }
+      responses:
+        '201': { description: SSH host key explicitly trusted and audited. }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+  /connections/{connection_id}/trust/ssh-host-key/{fingerprint}:
+    parameters:
+      - { $ref: '#/components/parameters/ConnectionId' }
+      - name: fingerprint
+        in: path
+        required: true
+        schema: { type: string, minLength: 20, maxLength: 128 }
+    delete:
+      tags: [Connections]
+      operationId: removeSshHostKeyTrust
+      security: [{ sessionCookie: [], csrfHeader: [] }]
+      responses:
+        '204': { description: Host-key trust removed and audited. }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /files/roots:
+    get:
+      tags: [Files]
+      operationId: listFilesystemRoots
+      responses:
+        '200':
+          description: Registered roots without revealing resolved absolute paths.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RootListResponse' }
+    post:
+      tags: [Files]
+      operationId: registerFilesystemRoot
+      x-transferiq-access: trusted-local-administration
+      security: [{ localAdminSession: [], csrfHeader: [], idempotencyKey: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RootCreateRequest' }
+      responses:
+        '201':
+          description: Root registered after trusted OS-side selection.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RootResponse' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /files/roots/{root_id}:
+    parameters: [{ $ref: '#/components/parameters/RootId' }]
+    patch:
+      tags: [Files]
+      operationId: updateFilesystemRoot
+      x-transferiq-access: trusted-local-administration
+      security: [{ localAdminSession: [], csrfHeader: [] }]
+      parameters: [{ $ref: '#/components/parameters/IfMatch' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RootPatchRequest' }
+      responses:
+        '200':
+          description: Updated root metadata.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RootResponse' }
+        '409': { $ref: '#/components/responses/Conflict' }
+    delete:
+      tags: [Files]
+      operationId: disableFilesystemRoot
+      x-transferiq-access: trusted-local-administration
+      security: [{ localAdminSession: [], csrfHeader: [] }]
+      responses:
+        '204': { description: Root disabled or removed after reference checks. }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /files/local/{root_id}:
+    parameters: [{ $ref: '#/components/parameters/RootId' }]
+    get:
+      tags: [Files]
+      operationId: listLocalDirectory
+      parameters:
+        - { name: path, in: query, required: false, schema: { type: string, maxLength: 4096 } }
+        - { $ref: '#/components/parameters/Limit' }
+        - { $ref: '#/components/parameters/Cursor' }
+      responses:
+        '200':
+          description: Bounded directory listing under the authorised root.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DirectoryListingResponse' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /files/remote/{connection_id}:
+    parameters: [{ $ref: '#/components/parameters/ConnectionId' }]
+    get:
+      tags: [Files]
+      operationId: listRemoteDirectory
+      parameters:
+        - { name: path, in: query, required: false, schema: { type: string, maxLength: 4096 } }
+        - { $ref: '#/components/parameters/Limit' }
+        - { $ref: '#/components/parameters/Cursor' }
+      responses:
+        '200':
+          description: Bounded remote directory listing.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DirectoryListingResponse' }
+        '502': { $ref: '#/components/responses/UpstreamFailure' }
+  /files/operations:
+    post:
+      tags: [Files]
+      operationId: createFileOperation
+      security: [{ sessionCookie: [], csrfHeader: [], idempotencyKey: [] }]
+      description: Local root-scoped operations only. Recursive delete and cross-root rename are excluded.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/FileOperationRequest' }
+      responses:
+        '202':
+          description: Operation durably queued.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AsyncOperationResponse' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+  /files/operations/{operation_id}:
+    parameters:
+      - name: operation_id
+        in: path
+        required: true
+        schema: { type: string, minLength: 16, maxLength: 128 }
+    get:
+      tags: [Files]
+      operationId: getFileOperation
+      responses:
+        '200':
+          description: File operation status and safe result.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AsyncOperationResponse' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /transfers:
+    get:
+      tags: [Transfers]
+      operationId: listTransfers
+      parameters:
+        - { $ref: '#/components/parameters/Limit' }
+        - { $ref: '#/components/parameters/Cursor' }
+        - name: state
+          in: query
+          schema: { $ref: '#/components/schemas/TransferState' }
+        - name: direction
+          in: query
+          schema: { type: string, enum: [upload, download] }
+        - name: connection_id
+          in: query
+          schema: { type: string }
+        - name: created_after
+          in: query
+          schema: { type: string, format: date-time }
+        - name: created_before
+          in: query
+          schema: { type: string, format: date-time }
+      responses:
+        '200':
+          description: Owner-scoped transfer page.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TransferListResponse' }
+    post:
+      tags: [Transfers]
+      operationId: createTransfer
+      security: [{ sessionCookie: [], csrfHeader: [], idempotencyKey: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TransferCreateRequest' }
+      responses:
+        '202':
+          description: Durable transfer job created or replayed.
+          headers:
+            Location: { schema: { type: string, format: uri-reference } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TransferResponse' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+  /transfers/{transfer_id}:
+    parameters: [{ $ref: '#/components/parameters/TransferId' }]
+    get:
+      tags: [Transfers]
+      operationId: getTransfer
+      responses:
+        '200':
+          description: Current safe transfer snapshot.
+          headers:
+            ETag: { schema: { type: string } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TransferResponse' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /transfers/{transfer_id}/{command}:
+    parameters:
+      - { $ref: '#/components/parameters/TransferId' }
+      - name: command
+        in: path
+        required: true
+        schema: { type: string, enum: [pause, resume, cancel, retry, resolve-conflict] }
+    post:
+      tags: [Transfers]
+      operationId: commandTransfer
+      security: [{ sessionCookie: [], csrfHeader: [], idempotencyKey: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TransferCommandRequest' }
+      responses:
+        '202':
+          description: Command durably accepted; worker completion is asynchronous.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TransferCommandResponse' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+  /transfers/{transfer_id}/attempts:
+    parameters: [{ $ref: '#/components/parameters/TransferId' }]
+    get:
+      tags: [Transfers]
+      operationId: listTransferAttempts
+      parameters: [{ $ref: '#/components/parameters/Limit' }, { $ref: '#/components/parameters/Cursor' }]
+      responses:
+        '200':
+          description: Bounded attempt history with redacted failure details.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AttemptListResponse' }
+  /transfers/{transfer_id}/events:
+    parameters: [{ $ref: '#/components/parameters/TransferId' }]
+    get:
+      tags: [Transfers]
+      operationId: listTransferEvents
+      parameters: [{ $ref: '#/components/parameters/Limit' }, { $ref: '#/components/parameters/Cursor' }]
+      responses:
+        '200':
+          description: Ordered retained job events.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/JobEventListResponse' }
+        '410': { $ref: '#/components/responses/HistoryExpired' }
+  /settings:
+    get:
+      tags: [Settings]
+      operationId: getSettings
+      responses:
+        '200':
+          description: Allow-listed owner preferences only.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SettingsResponse' }
+    patch:
+      tags: [Settings]
+      operationId: updateSettings
+      security: [{ sessionCookie: [], csrfHeader: [] }]
+      parameters: [{ $ref: '#/components/parameters/IfMatch' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SettingsPatchRequest' }
+      responses:
+        '200':
+          description: Updated preferences and new version.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SettingsResponse' }
+        '412': { $ref: '#/components/responses/PreconditionFailed' }
+  /engine/health:
+    get:
+      tags: [Engine]
+      operationId: getEngineHealth
+      security: []
+      parameters:
+        - name: mode
+          in: query
+          schema: { type: string, enum: [live, ready], default: live }
+      responses:
+        '200': { description: Minimal liveness/readiness status. }
+        '503': { description: Not ready; only stable component codes are exposed. }
+  /engine/status:
+    get:
+      tags: [Engine]
+      operationId: getEngineStatus
+      responses:
+        '200':
+          description: Safe engine version, capacity and storage summary.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/EngineStatusResponse' }
+  /diagnostics:
+    get:
+      tags: [Diagnostics]
+      operationId: listDiagnostics
+      parameters: [{ $ref: '#/components/parameters/Limit' }, { $ref: '#/components/parameters/Cursor' }]
+      responses:
+        '200':
+          description: Bounded redacted diagnostic records.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DiagnosticListResponse' }
+  /diagnostics/bundle:
+    post:
+      tags: [Diagnostics]
+      operationId: createDiagnosticBundle
+      security: [{ sessionCookie: [], csrfHeader: [], idempotencyKey: [] }]
+      responses:
+        '202':
+          description: Redacted support bundle queued; excludes secrets and database contents by default.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AsyncOperationResponse' }
+  /diagnostics/bundle/{bundle_id}:
+    parameters:
+      - name: bundle_id
+        in: path
+        required: true
+        schema: { type: string, minLength: 16, maxLength: 128 }
+    get:
+      tags: [Diagnostics]
+      operationId: getDiagnosticBundle
+      responses:
+        '200':
+          description: Bundle state and authorised short-lived download link when ready.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AsyncOperationResponse' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /events:
+    get:
+      tags: [Engine]
+      operationId: transferEventStream
+      description: WebSocket upgrade endpoint; authenticate with the same-origin session. Never put session tokens in query parameters.
+      x-transferiq-protocol: websocket
+      responses:
+        '101': { description: WebSocket protocol upgrade. }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+components:
+  securitySchemes:
+    sessionCookie:
+      type: apiKey
+      in: cookie
+      name: tq_session
+      description: Opaque HttpOnly session cookie; raw token is never returned in JSON.
+    localAdminSession:
+      type: apiKey
+      in: cookie
+      name: tq_local_admin
+      description: Separate trusted local-administration session; exact mechanism remains a platform design decision.
+    csrfHeader:
+      type: apiKey
+      in: header
+      name: X-CSRF-Token
+    idempotencyKey:
+      type: apiKey
+      in: header
+      name: Idempotency-Key
+  headers:
+    SessionCookie:
+      description: Secure session cookie attributes are set by the engine; cookie value is opaque.
+      schema: { type: string }
+    ETag:
+      description: Opaque resource version validator.
+      schema: { type: string }
+  parameters:
+    Limit:
+      name: limit
+      in: query
+      schema: { type: integer, minimum: 1, maximum: 200, default: 50 }
+    Cursor:
+      name: cursor
+      in: query
+      schema: { type: string, maxLength: 512 }
+    IfMatch:
+      name: If-Match
+      in: header
+      required: true
+      schema: { type: string, maxLength: 256 }
+    ConnectionId:
+      name: connection_id
+      in: path
+      required: true
+      schema: { type: string, minLength: 16, maxLength: 128 }
+    RootId:
+      name: root_id
+      in: path
+      required: true
+      schema: { type: string, minLength: 16, maxLength: 128 }
+    TransferId:
+      name: transfer_id
+      in: path
+      required: true
+      schema: { type: string, minLength: 16, maxLength: 128 }
+  responses:
+    Unauthorized:
+      description: Missing, invalid, expired or revoked session.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+    Forbidden:
+      description: Authenticated request rejected by authorisation, CSRF or Origin policy.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+    NotFound:
+      description: Resource does not exist or is not visible to this owner.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+    Conflict:
+      description: State, version, idempotency or domain conflict.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+    PreconditionFailed:
+      description: Required conditional request validator is missing or no longer matches.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+    ValidationError:
+      description: Request is well-formed JSON but fails field or domain validation.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+    RateLimited:
+      description: Rate or resource limit exceeded.
+      headers:
+        Retry-After: { schema: { type: integer, minimum: 1 } }
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+    UpstreamFailure:
+      description: Safe typed remote protocol failure.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+    HistoryExpired:
+      description: Requested event cursor predates retained history; fetch current snapshot.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+  schemas:
+    RequestMeta:
+      type: object
+      properties:
+        request_id: { type: string }
+      required: [request_id]
+    ResponseMeta:
+      type: object
+      properties:
+        request_id: { type: string }
+      required: [request_id]
+    ErrorResponse:
+      type: object
+      additionalProperties: false
+      properties:
+        error:
+          type: object
+          additionalProperties: false
+          properties:
+            code: { type: string }
+            message: { type: string }
+            retryable: { type: boolean }
+            field_errors:
+              type: array
+              items:
+                type: object
+                properties:
+                  path: { type: string }
+                  code: { type: string }
+                  message: { type: string }
+                required: [path, code]
+            request_id: { type: string }
+          required: [code, message, retryable, request_id]
+      required: [error]
+    SetupRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        display_name: { type: string, maxLength: 80 }
+        password: { type: string, minLength: 12, maxLength: 256, writeOnly: true }
+        setup_proof: { type: string, minLength: 32, maxLength: 512, writeOnly: true }
+      required: [password, setup_proof]
+    LoginRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        password: { type: string, minLength: 1, maxLength: 256, writeOnly: true }
+      required: [password]
+    PasswordChangeRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        current_password: { type: string, minLength: 1, maxLength: 256, writeOnly: true }
+        new_password: { type: string, minLength: 12, maxLength: 256, writeOnly: true }
+        expected_version: { type: integer, minimum: 1 }
+      required: [current_password, new_password, expected_version]
+    OwnerSessionResponse:
+      type: object
+      properties:
+        data:
+          type: object
+          properties:
+            owner: { $ref: '#/components/schemas/OwnerSummary' }
+            session: { $ref: '#/components/schemas/SessionSummary' }
+          required: [owner, session]
+        meta: { $ref: '#/components/schemas/ResponseMeta' }
+      required: [data, meta]
+    OwnerSummary:
+      type: object
+      properties:
+        display_name: { type: string }
+        version: { type: integer }
+      required: [display_name, version]
+    SessionSummary:
+      type: object
+      properties:
+        created_at: { type: string, format: date-time }
+        idle_expires_at: { type: string, format: date-time }
+        absolute_expires_at: { type: string, format: date-time }
+        reauthentication_required: { type: boolean }
+      required: [created_at, idle_expires_at, absolute_expires_at, reauthentication_required]
+    ConnectionCreateRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        name: { type: string, minLength: 1, maxLength: 120 }
+        protocol: { type: string, enum: [ftp, ftps_explicit, sftp] }
+        host: { type: string, minLength: 1, maxLength: 253 }
+        port: { type: integer, minimum: 1, maximum: 65535 }
+        username: { type: string, minLength: 1, maxLength: 256 }
+        authentication:
+          type: object
+          properties:
+            method: { type: string, enum: [password, private_key] }
+            secret: { type: string, minLength: 1, maxLength: 16384, writeOnly: true }
+          required: [method, secret]
+        trust:
+          type: object
+          properties:
+            host_key_policy: { type: string, enum: [known_hosts] }
+        options:
+          type: object
+          properties:
+            connect_timeout_ms: { type: integer, minimum: 1000, maximum: 120000, default: 15000 }
+      required: [name, protocol, host, port, username, authentication]
+    ConnectionPatchRequest:
+      type: object
+      additionalProperties: false
+      minProperties: 1
+      properties:
+        name: { type: string, minLength: 1, maxLength: 120 }
+        host: { type: string, minLength: 1, maxLength: 253 }
+        port: { type: integer, minimum: 1, maximum: 65535 }
+        username: { type: string, minLength: 1, maxLength: 256 }
+        options: { type: object }
+    CredentialReplaceRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        method: { type: string, enum: [password, private_key] }
+        secret: { type: string, minLength: 1, maxLength: 16384, writeOnly: true }
+      required: [method, secret]
+    CredentialStatus:
+      type: object
+      properties:
+        data:
+          type: object
+          properties:
+            secret_configured: { type: boolean }
+            credential_updated_at: { type: string, format: date-time }
+          required: [secret_configured]
+      required: [data]
+    ConnectionTestRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        timeout_ms: { type: integer, minimum: 1000, maximum: 120000 }
+        mode: { type: string, enum: [connect_only, authenticate_and_list], default: authenticate_and_list }
+    Connection:
+      type: object
+      properties:
+        id: { type: string }
+        name: { type: string }
+        protocol: { type: string, enum: [ftp, ftps_explicit, sftp] }
+        host: { type: string }
+        port: { type: integer }
+        username: { type: string }
+        authentication_method: { type: string }
+        secret_configured: { type: boolean }
+        trust: { $ref: '#/components/schemas/TrustSummary' }
+        options: { type: object }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+        version: { type: integer }
+      required: [id, name, protocol, host, port, username, authentication_method, secret_configured, created_at, updated_at, version]
+    ConnectionResponse:
+      type: object
+      properties:
+        data: { $ref: '#/components/schemas/Connection' }
+        meta: { $ref: '#/components/schemas/ResponseMeta' }
+      required: [data, meta]
+    ConnectionListResponse:
+      type: object
+      properties:
+        data: { type: array, items: { $ref: '#/components/schemas/Connection' } }
+        page: { $ref: '#/components/schemas/Page' }
+        meta: { $ref: '#/components/schemas/ResponseMeta' }
+      required: [data, page, meta]
+    TrustSummary:
+      type: object
+      properties:
+        host_key_policy: { type: string, enum: [known_hosts] }
+        trusted_fingerprints: { type: array, items: { type: string } }
+        certificate_validation: { type: string, enum: [system_trust_required, not_applicable] }
+      required: [trusted_fingerprints]
+    SshHostKeyTrustRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        host: { type: string }
+        port: { type: integer, minimum: 1, maximum: 65535 }
+        algorithm: { type: string, maxLength: 64 }
+        public_key: { type: string, maxLength: 16384 }
+        sha256_fingerprint: { type: string, minLength: 20, maxLength: 128 }
+        expected_connection_version: { type: integer, minimum: 1 }
+      required: [host, port, algorithm, public_key, sha256_fingerprint, expected_connection_version]
+    RootCreateRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        display_name: { type: string, minLength: 1, maxLength: 120 }
+        selection_handle: { type: string, minLength: 16, maxLength: 512, writeOnly: true }
+        permissions:
+          type: array
+          uniqueItems: true
+          items: { type: string, enum: [browse, read, write, rename, delete] }
+      required: [display_name, selection_handle, permissions]
+    RootPatchRequest:
+      type: object
+      additionalProperties: false
+      minProperties: 1
+      properties:
+        display_name: { type: string, minLength: 1, maxLength: 120 }
+        permissions:
+          type: array
+          uniqueItems: true
+          items: { type: string, enum: [browse, read, write, rename, delete] }
+        enabled: { type: boolean }
+    FilesystemRoot:
+      type: object
+      properties:
+        id: { type: string }
+        display_name: { type: string }
+        permissions: { type: array, items: { type: string } }
+        enabled: { type: boolean }
+        availability: { type: string, enum: [available, unavailable, unknown] }
+        version: { type: integer }
+      required: [id, display_name, permissions, enabled, availability, version]
+    RootResponse:
+      type: object
+      properties:
+        data: { $ref: '#/components/schemas/FilesystemRoot' }
+        meta: { $ref: '#/components/schemas/ResponseMeta' }
+      required: [data, meta]
+    RootListResponse:
+      type: object
+      properties:
+        data: { type: array, items: { $ref: '#/components/schemas/FilesystemRoot' } }
+        meta: { $ref: '#/components/schemas/ResponseMeta' }
+      required: [data, meta]
+    DirectoryEntry:
+      type: object
+      properties:
+        name: { type: string }
+        kind: { type: string, enum: [file, directory, symlink, other] }
+        size_bytes: { type: [integer, 'null'], minimum: 0 }
+        modified_at: { type: [string, 'null'], format: date-time }
+        permissions: { type: [string, 'null'] }
+        capabilities: { type: array, items: { type: string } }
+      required: [name, kind, size_bytes, modified_at, permissions, capabilities]
+    DirectoryListingResponse:
+      type: object
+      properties:
+        data:
+          type: object
+          properties:
+            path: { type: string }
+            entries: { type: array, items: { $ref: '#/components/schemas/DirectoryEntry' } }
+          required: [path, entries]
+        page: { $ref: '#/components/schemas/Page' }
+        meta: { $ref: '#/components/schemas/ResponseMeta' }
+      required: [data, page, meta]
+    FileOperationRequest:
+      oneOf:
+        - type: object
+          additionalProperties: false
+          properties:
+            action: { const: create_directory }
+            root_id: { type: string }
+            parent_relative_path: { type: string, maxLength: 4096 }
+            new_name: { type: string, minLength: 1, maxLength: 255 }
+          required: [action, root_id, parent_relative_path, new_name]
+        - type: object
+          additionalProperties: false
+          properties:
+            action: { const: rename }
+            root_id: { type: string }
+            source_relative_path: { type: string, minLength: 1, maxLength: 4096 }
+            destination_parent_relative_path: { type: string, maxLength: 4096 }
+            new_name: { type: string, minLength: 1, maxLength: 255 }
+            expected_source_identity: { type: string, minLength: 1, maxLength: 512 }
+          required: [action, root_id, source_relative_path, destination_parent_relative_path, new_name, expected_source_identity]
+        - type: object
+          additionalProperties: false
+          properties:
+            action: { const: delete }
+            root_id: { type: string }
+            target_relative_path: { type: string, minLength: 1, maxLength: 4096 }
+            expected_target_identity: { type: string, minLength: 1, maxLength: 512 }
+            recursive: { const: false }
+          required: [action, root_id, target_relative_path, expected_target_identity]
+    TransferEndpoint:
+      oneOf:
+        - type: object
+          additionalProperties: false
+          properties:
+            kind: { const: local }
+            root_id: { type: string }
+            path: { type: string, maxLength: 4096 }
+          required: [kind, root_id, path]
+        - type: object
+          additionalProperties: false
+          properties:
+            kind: { const: remote }
+            connection_id: { type: string }
+            path: { type: string, maxLength: 4096 }
+          required: [kind, connection_id, path]
+    TransferCreateRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        operation: { type: string, enum: [copy] }
+        direction: { type: string, enum: [upload, download] }
+        source: { $ref: '#/components/schemas/TransferEndpoint' }
+        destination: { $ref: '#/components/schemas/TransferEndpoint' }
+        conflict_policy: { type: string, enum: [ask, overwrite, skip, rename] }
+        verification:
+          type: object
+          properties:
+            mode: { type: string, enum: [none, size, checksum] }
+          required: [mode]
+      required: [operation, direction, source, destination, conflict_policy, verification]
+    TransferState:
+      type: string
+      enum: [QUEUED, VALIDATING, CONNECTING, TRANSFERRING, VERIFYING, FINALISING, COMPLETED, RETRY_WAIT, PAUSED, CANCEL_REQUESTED, CANCELLED, FAILED, NEEDS_ATTENTION]
+    Transfer:
+      type: object
+      properties:
+        id: { type: string }
+        operation: { type: string }
+        direction: { type: string, enum: [upload, download] }
+        source: { $ref: '#/components/schemas/TransferEndpoint' }
+        destination: { $ref: '#/components/schemas/TransferEndpoint' }
+        state: { $ref: '#/components/schemas/TransferState' }
+        state_version: { type: integer, minimum: 1 }
+        attempt_number: { type: integer, minimum: 0 }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+        started_at: { type: [string, 'null'], format: date-time }
+        finished_at: { type: [string, 'null'], format: date-time }
+        bytes_confirmed: { type: integer, minimum: 0 }
+        total_bytes: { type: [integer, 'null'], minimum: 0 }
+        bytes_per_second: { type: [number, 'null'], minimum: 0 }
+        eta_seconds: { type: [integer, 'null'], minimum: 0 }
+        verification: { type: object }
+        conflict: { type: [object, 'null'] }
+        error: { type: [object, 'null'] }
+        capabilities_used: { type: array, items: { type: string } }
+      required: [id, operation, direction, source, destination, state, state_version, attempt_number, created_at, updated_at, bytes_confirmed, capabilities_used]
+    TransferResponse:
+      type: object
+      properties:
+        data: { $ref: '#/components/schemas/Transfer' }
+        meta: { $ref: '#/components/schemas/ResponseMeta' }
+      required: [data, meta]
+    TransferListResponse:
+      type: object
+      properties:
+        data: { type: array, items: { $ref: '#/components/schemas/Transfer' } }
+        page: { $ref: '#/components/schemas/Page' }
+        meta: { $ref: '#/components/schemas/ResponseMeta' }
+      required: [data, page, meta]
+    TransferCommandRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        expected_state_version: { type: integer, minimum: 1 }
+        reason: { type: string, maxLength: 256 }
+        resolution: { type: string, enum: [overwrite, skip, rename] }
+        expected_destination_identity: { type: string, maxLength: 512 }
+      required: [expected_state_version]
+    TransferCommandResponse:
+      type: object
+      properties:
+        data:
+          type: object
+          properties:
+            transfer_id: { type: string }
+            command_id: { type: string }
+            accepted: { const: true }
+            state: { $ref: '#/components/schemas/TransferState' }
+            state_version: { type: integer }
+            command_status: { type: string, enum: [pending, completed, rejected] }
+          required: [transfer_id, command_id, accepted, state, state_version, command_status]
+        meta: { $ref: '#/components/schemas/ResponseMeta' }
+      required: [data, meta]
+    Attempt:
+      type: object
+      properties:
+        id: { type: string }
+        attempt_number: { type: integer }
+        state: { $ref: '#/components/schemas/TransferState' }
+        started_at: { type: [string, 'null'], format: date-time }
+        ended_at: { type: [string, 'null'], format: date-time }
+        bytes_confirmed: { type: integer, minimum: 0 }
+        failure_code: { type: [string, 'null'] }
+        failure_detail_redacted: { type: [string, 'null'] }
+      required: [id, attempt_number, state, bytes_confirmed]
+    AttemptListResponse:
+      type: object
+      properties:
+        data: { type: array, items: { $ref: '#/components/schemas/Attempt' } }
+        page: { $ref: '#/components/schemas/Page' }
+        meta: { $ref: '#/components/schemas/ResponseMeta' }
+      required: [data, page, meta]
+    JobEvent:
+      type: object
+      properties:
+        event_id: { type: string }
+        sequence: { type: integer }
+        type: { type: string }
+        occurred_at: { type: string, format: date-time }
+        resource_version: { type: integer }
+        payload: { type: object }
+      required: [event_id, sequence, type, occurred_at, resource_version, payload]
+    JobEventListResponse:
+      type: object
+      properties:
+        data: { type: array, items: { $ref: '#/components/schemas/JobEvent' } }
+        page: { $ref: '#/components/schemas/Page' }
+        meta: { $ref: '#/components/schemas/ResponseMeta' }
+      required: [data, page, meta]
+    Page:
+      type: object
+      properties:
+        limit: { type: integer, minimum: 1, maximum: 200 }
+        next_cursor: { type: [string, 'null'] }
+      required: [limit, next_cursor]
+    AsyncOperationResponse:
+      type: object
+      properties:
+        data:
+          type: object
+          properties:
+            id: { type: string }
+            state: { type: string, enum: [QUEUED, RUNNING, COMPLETED, FAILED, NEEDS_ATTENTION] }
+            created_at: { type: string, format: date-time }
+            updated_at: { type: string, format: date-time }
+            result: { type: [object, 'null'] }
+            error: { type: [object, 'null'] }
+            download_url: { type: [string, 'null'], format: uri-reference }
+          required: [id, state, created_at, updated_at]
+        meta: { $ref: '#/components/schemas/ResponseMeta' }
+      required: [data, meta]
+    SettingsPatchRequest:
+      type: object
+      additionalProperties: false
+      minProperties: 1
+      properties:
+        theme: { type: string, enum: [system, light, dark] }
+        layout_density: { type: string, enum: [comfortable, compact] }
+        default_conflict_policy: { type: string, enum: [ask, overwrite, skip, rename] }
+        display_units: { type: string, enum: [bytes, decimal, binary] }
+        notifications_enabled: { type: boolean }
+    SettingsResponse:
+      type: object
+      properties:
+        data:
+          type: object
+          properties:
+            preferences: { type: object }
+            version: { type: integer }
+          required: [preferences, version]
+        meta: { $ref: '#/components/schemas/ResponseMeta' }
+      required: [data, meta]
+    EngineStatusResponse:
+      type: object
+      properties:
+        data:
+          type: object
+          properties:
+            version: { type: string }
+            uptime_seconds: { type: integer, minimum: 0 }
+            ready: { type: boolean }
+            workers_active: { type: integer, minimum: 0 }
+            workers_queued: { type: integer, minimum: 0 }
+            workers_limit: { type: integer, minimum: 1 }
+            storage_ready: { type: boolean }
+            capabilities: { type: array, items: { type: string } }
+          required: [version, uptime_seconds, ready, workers_active, workers_queued, workers_limit, storage_ready, capabilities]
+        meta: { $ref: '#/components/schemas/ResponseMeta' }
+      required: [data, meta]
+    Diagnostic:
+      type: object
+      properties:
+        id: { type: string }
+        occurred_at: { type: string, format: date-time }
+        severity: { type: string, enum: [debug, info, warning, error] }
+        code: { type: string }
+        message: { type: string, maxLength: 2048 }
+        request_id: { type: [string, 'null'] }
+      required: [id, occurred_at, severity, code, message]
+    DiagnosticListResponse:
+      type: object
+      properties:
+        data: { type: array, items: { $ref: '#/components/schemas/Diagnostic' } }
+        page: { $ref: '#/components/schemas/Page' }
+        meta: { $ref: '#/components/schemas/ResponseMeta' }
+      required: [data, page, meta]
