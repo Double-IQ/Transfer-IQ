@@ -1706,16 +1706,16 @@ The specification currently defines:
 - Explicit descriptions for security boundaries and operations that are intentionally unavailable to ordinary remote PWA sessions.
 
 **Important review notes before implementation:**
-1. Treat the document as a contract baseline, not yet a frozen API. Resolve the remaining design decisions recorded in §§2.5A–2.5C.
-2. Structural/reference validation and Redocly CLI 1.34.5 semantic lint both pass in GitHub Actions. Redocly still reports non-blocking warnings; negative security tests remain outstanding.
-3. Reconcile HTTP semantics consistently, especially 201 versus 202 for connection creation, 412 versus 409 for version failures, cookie attributes on loopback HTTP versus remote HTTPS, and WebSocket handshake documentation.
-4. Confirm that every response uses the common envelope and that every route has complete success and error responses. The first baseline intentionally leaves some response details concise.
-5. Local filesystem administration now requires a server-verified local-pairing session and a native OS directory-picker handle; runtime isolation and picker tests remain mandatory.
-6. Generate client types only after the contract passes linting and review. Server handlers and generated clients must not silently diverge from this file.
-7. The five high-priority design findings have draft resolutions recorded in `api/SECURITY-REVIEW.md`; these are architecture/contract decisions only and are not implemented security controls.
-8. Redocly CLI 1.34.5 semantic lint now runs in CI. The current run passed after adding summaries to all operations; its remaining warnings (including missing 4xx documentation on several operations and unused components) are tracked for cleanup.
+1. Treat the document as a contract baseline, not yet a frozen API. The remaining architectural decisions recorded in §§2.5A–2.5C and the Phase 1 gate still need closure.
+2. The five high-priority security findings and four medium-priority API consistency findings now have explicit draft resolutions in §§2.5E–2.5F and `api/SECURITY-REVIEW.md`. These are design decisions, not implemented security controls.
+3. Asynchronous connection tests, filesystem operations and diagnostic bundles now use the common owner-scoped `GET /operations/{operation_id}` polling resource; each corresponding `202` response returns its required `Location`. Older polling routes are deprecated aliases.
+4. Protected operations document common `401`/`403` responses. Strong ETags/`If-Match`, missing-precondition `428`, stale-resource `412`, transfer-state `409` and idempotency replay/mismatch semantics are now explicit.
+5. Both local and remote deployments use the same strict `__Host-tq_session` cookie profile. Desktop-local mode requires a trusted HTTPS loopback origin; there is no plain-HTTP or JavaScript-token fallback.
+6. Local filesystem administration requires a server-verified local-pairing session and a native OS directory-picker handle; runtime isolation and picker tests remain mandatory.
+7. The only intentionally non-standard HTTP response is the WebSocket `101` protocol upgrade. Redocly's 2xx-response warning for that endpoint is expected; do not add a fictitious 200 response merely to silence lint.
+8. Generate client types only after the contract passes validation and review. Server handlers and generated clients must not silently diverge from this file.
 
-Validation evidence: GitHub Actions run 46841633480 passed openapi-spec-validator 0.7.2 and Redocly CLI 1.34.5 lint for the earlier API baseline. Security revision validation: GitHub Actions run 46843400415 passed both openapi-spec-validator 0.7.2 and Redocly CLI 1.34.5. Redocly reports non-blocking missing-response and unused-component warnings; lint is not a security sign-off, endpoint test or implementation test. Detailed findings and runtime acceptance tests are in api/SECURITY-REVIEW.md.
+Validation evidence: GitHub Actions run 46844765056 passed both `openapi-spec-validator 0.7.2` and Redocly CLI 1.34.5 after the common operation resource, error matrix and concurrency rules were added. The next run validates the final cookie/selection-handle refinement. Structural validation and lint do not prove runtime security, browser cookie compatibility, endpoint behaviour or protocol interoperability. Detailed findings and required runtime tests are in `api/SECURITY-REVIEW.md`.
 
 #### 2.5E High-priority API security decisions (2026-12-02)
 
@@ -1748,6 +1748,33 @@ Validation evidence: GitHub Actions run 46841633480 passed openapi-spec-validato
    - After the first owner is created, this setup route is permanently disabled. Recovery is a distinct operator-controlled process and must not reopen public setup.
 
 **Implementation gate:** These decisions must be translated into server-side enforcement and automated tests before the related authentication, filesystem, credential or connection features can be marked complete. See `api/SECURITY-REVIEW.md` for negative-test scenarios. No runtime security behaviour is claimed yet.
+
+#### 2.5F Medium-priority API consistency decisions (2026-12-02)
+
+**Status:** DESIGN DECISIONS RECORDED — incorporated into the OpenAPI draft; runtime behaviour and acceptance tests remain outstanding.
+
+1. **Common asynchronous operation resource**
+   - Connection tests, filesystem operations and diagnostic bundle generation return `202 Accepted` with a required `Location` header.
+   - Every `Location` points to owner-scoped `GET /operations/{operation_id}`, which returns operation kind, state, timestamps, optional progress, safe result and safe error data.
+   - Existing file-operation and diagnostic-bundle polling paths remain deprecated compatibility aliases. New PWA clients must use the common resource.
+
+2. **Protected-route error response matrix**
+   - All protected operations document `401 Unauthorized` and `403 Forbidden` using the shared error envelope.
+   - Public first-owner setup, login and minimal engine-health operations retain their own relevant public errors.
+   - Domain responses remain specific: `404` for missing/hidden resources, `409` for state/idempotency/domain conflicts, `412` for stale ETags, `422` for request validation, `429` for throttling, `502` for upstream failures, `503` for readiness and `410` for expired event history.
+
+3. **Idempotency and optimistic concurrency**
+   - Idempotency keys contain at least 128 bits of cryptographic randomness, use base64url encoding, and are scoped by owner, method, canonical route and key.
+   - The engine retains a request fingerprint and result for at least 24 hours. Concurrent duplicates join the same in-flight operation; later duplicates replay the original status/body/Location. Same-key/different-payload reuse returns `409 IDEMPOTENCY_KEY_REUSED`.
+   - Fingerprints for secret-bearing requests use a keyed digest; plaintext credentials are never retained in idempotency records.
+   - Versioned resource reads/updates use strong ETags and `If-Match`: stale validators return `412`, missing required validators return `428`, and no mutation occurs on either failure.
+   - Transfer commands use `expected_state_version` as a domain guard; stale transfer state returns `409 TRANSFER_STATE_VERSION_CONFLICT`, distinct from HTTP resource preconditions.
+
+4. **Uniform local and remote session cookie**
+   - Both deployment modes use `__Host-tq_session` with `HttpOnly`, `Secure`, `SameSite=Strict`, `Path=/`, no `Domain`, and server-enforced idle/absolute expiry.
+   - Remote mode requires valid HTTPS. Desktop-local mode requires a trusted HTTPS loopback origin and locally trusted engine certificate. If secure origin setup fails, authentication remains unavailable; do not downgrade to HTTP or expose tokens to JavaScript.
+
+**Implementation gate:** Add concurrency, replay, expiry, cross-owner access, conditional-update and supported-browser cookie tests before marking the corresponding API/authentication work complete. See `api/SECURITY-REVIEW.md`.
 
 #### 2.6 WebSocket event contract (provisional)
 
@@ -2746,7 +2773,7 @@ Transfer-IQ/
 |---|---|---|---|
 | P2.1 | Component responsibilities and dependency boundaries | IN PROGRESS | Initial component ownership/dependency map documented; review against real workflows |
 | P2.2 | Common protocol adapter contract | IN PROGRESS | Capability-based logical interface drafted; refine after independent server interoperability evidence |
-| P2.3 | HTTP API routes, schemas and error contract | IN PROGRESS | OpenAPI draft updated for password rotation, local OS root selection, discriminated credentials, outbound destination policy and one-time setup proof; structural/reference validation and Redocly semantic lint both pass in GitHub Actions run 46843400415. Non-blocking 4xx/2xx-response and unused-component warnings remain for cleanup |
+| P2.3 | HTTP API routes, schemas and error contract | IN PROGRESS | OpenAPI now includes common async polling, protected-route 401/403 matrix, explicit idempotency/replay rules, strong ETag/If-Match semantics, and uniform secure local/remote cookie profile; final CI validation and contract review pending |
 | P2.4 | WebSocket events and reconnect contract | IN PROGRESS | Authenticated event envelope, committed-event rule and snapshot-first recovery drafted; replay mechanism remains open |
 | P2.5 | Data model and entity relationships | IN PROGRESS | Logical schema and concrete baseline DDL drafted in §§2.7A–2.7B; resolve composite owner/job/attempt/lease constraints, then execute migration and recovery tests |
 | P2.6 | Transfer state machine and legal transitions | IN PROGRESS | API command mapping in §2.5A and worker pause/cancel/finalisation acknowledgement in §2.5B; complete edge-case transition review |
