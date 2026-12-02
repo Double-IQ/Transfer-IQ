@@ -239,3 +239,6 @@ The implementation must preserve the following ownership boundaries. These assig
 
 
 **Actual process termination at checkpoint-to-swap:** In addition to the controlled interruption case, the PoC now starts a child restore coordinator and forcibly terminates it after a signal emitted only once the WAL TRUNCATE checkpoint has been verified, but before candidate promotion begins. Parent-process startup recovery must retain the original active database and committed row. This is an actual process-kill test (not a hard power-loss test); cross-platform CI is pending.
+
+
+**WAL crash during an active transaction:** A subprocess test now kills a worker with an uncommitted write transaction open in WAL mode, after a prior transaction committed. Restart validation must preserve the committed row and discard the uncommitted row. The test observes both WAL and SHM sidecars before termination and relies on SQLite—not application-side individual unlink operations—to recover/manage them. This is process-crash evidence, not internal checkpoint-instruction or hard power-loss evidence; CI is pending.
