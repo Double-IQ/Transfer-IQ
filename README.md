@@ -1978,10 +1978,12 @@ The initial migration is named `0001_initial_schema.sql`. IDs are opaque UUIDv4/
 PRAGMA foreign_keys = ON;
 
 CREATE TABLE schema_migrations (
-    version             INTEGER PRIMARY KEY,
-    name                TEXT NOT NULL UNIQUE,
-    checksum            TEXT NOT NULL,
-    applied_at          INTEGER NOT NULL CHECK (applied_at > 0)
+    version             INTEGER PRIMARY KEY CHECK (version > 0),
+    name                TEXT NOT NULL UNIQUE CHECK (length(name) BETWEEN 1 AND 160),
+    checksum            TEXT NOT NULL
+                        CHECK (length(checksum) = 64 AND checksum NOT GLOB '*[^0-9a-f]*'),
+    applied_at          INTEGER NOT NULL CHECK (applied_at > 0),
+    engine_version      TEXT NOT NULL CHECK (length(engine_version) BETWEEN 1 AND 64)
 );
 
 CREATE TABLE engine_metadata (
@@ -2356,14 +2358,16 @@ The DDL is intentionally strict but does not replace application-level authorisa
 
 ##### 3. Migration runner contract
 
-1. Open database with a bounded timeout and exclusive migration lock; prevent scheduler/worker startup until migration succeeds.
-2. Enable and verify foreign keys and required SQLite capabilities.
-3. Read `schema_migrations`; if absent, create it through the bootstrap migration mechanism. Compare installed versions/checksums with the engine's immutable migration manifest.
-4. Reject a newer database version, unknown migration gap or checksum mismatch. Never auto-downgrade.
-5. Create and verify a pre-upgrade online backup before any migration that alters or removes user data.
-6. Apply one migration at a time. DDL and its migration-ledger insert must commit together where SQLite permits; on failure roll back and stop startup.
-7. Run migration-specific integrity checks and `PRAGMA foreign_key_check`; record the exact migration checksum only after successful completion.
-8. Start API only after successful schema validation; start scheduler/workers only after recovery reconciliation completes.
+1. Acquire a process-wide exclusive migration lock before opening worker activity; use a bounded SQLite busy timeout and ensure only one engine instance can migrate a database at a time. The API may expose only a minimal not-ready health response; scheduler and workers must remain stopped.
+2. Open the database, enable `PRAGMA foreign_keys = ON` before beginning a transaction, and verify foreign-key enforcement, minimum SQLite version, JSON support and required journal settings.
+3. For a new empty database, execute `0001_initial_schema.sql` as the bootstrap migration. That migration creates `schema_migrations`; insert its ledger row in the same transaction as the schema DDL. Do not create a separate untracked schema bootstrap path.
+4. The engine ships an immutable ordered migration manifest containing each positive integer version, exact filename and expected SHA-256 checksum. Compute SHA-256 over the migration file's exact UTF-8 bytes (UTF-8 without BOM; LF line endings); the checksum is supplied by the runner and is not embedded in the SQL file, avoiding a self-referential checksum.
+5. Compare the installed ledger with the manifest before applying anything: every installed version must exist in the manifest, names and checksums must match exactly, versions must be contiguous, and no duplicate or unknown migration may be present. A database version newer than the engine, a missing historical migration or any checksum/name mismatch is a hard startup failure requiring an explicit compatible engine or operator recovery; never auto-downgrade or silently rewrite the ledger.
+6. Create and independently verify a pre-upgrade SQLite online backup before applying any migration to an existing database. Preserve the original database and backup if a migration fails.
+7. Apply pending migrations strictly in ascending order, one migration per transaction. Execute the migration DDL and insert its `schema_migrations` row (version, filename, SHA-256, UTC Unix-millisecond applied time and engine version) in that same transaction. Commit only when both succeed; a failure rolls back both schema changes and ledger row, then stops startup.
+8. After each migration, run its declared postconditions, `PRAGMA integrity_check` and `PRAGMA foreign_key_check`. Verify the installed ledger again after the full sequence. Record the engine version that applied each migration for diagnostics; do not use it as a substitute for the migration checksum.
+9. Never run destructive downgrade scripts automatically. Recovery is restore-from-verified-backup followed by a compatible engine version; forward corrective migrations are preferred.
+10. Start authenticated API functionality only after schema validation. Start scheduler/workers only after application startup checks and interrupted-job/lease reconciliation complete.
 
 ##### 4. First implementation migration sequence
 
