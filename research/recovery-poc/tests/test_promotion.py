@@ -768,3 +768,29 @@ def test_recovery_never_deletes_active_version_on_same_version_digest_conflict(
     assert (root / "active.json").read_bytes() == pointer_before
     assert active.exists()
     assert marker(active) == "must-survive"
+
+
+def test_missing_journal_after_pointer_switch_preserves_active_database(
+    tmp_path: Path,
+) -> None:
+    root = tmp_path / "store"
+    old_source = tmp_path / "old.sqlite"
+    new_source = tmp_path / "new.sqlite"
+    make_database(old_source, "old")
+    make_database(new_source, "new")
+    promote_database(root, "db-old", old_source)
+
+    with pytest.raises(RuntimeError, match="after active pointer"):
+        promote_database(root, "db-new", new_source, interrupt_at="after_pointer")
+
+    pointer_before = (root / "active.json").read_bytes()
+    active_path = root / "db-new" / "database.sqlite"
+    (root / "restore-journal.json").unlink()
+
+    with pytest.raises(PromotionError, match="restore journal is missing"):
+        recover_interrupted_promotion(root)
+
+    assert (root / "active.json").read_bytes() == pointer_before
+    assert active_path.exists()
+    assert marker(active_path) == "new"
+    assert (root / "db-old" / "database.sqlite").exists()
