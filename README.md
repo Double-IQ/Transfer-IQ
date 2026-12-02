@@ -3189,3 +3189,8 @@ Added `research/windows-engine-identity.md` to connect the ACL proof of concept 
 ## Desktop engine lifecycle comparison
 
 Added `research/desktop-engine-lifecycle.md` with an evidence-based comparison of Windows per-user startup, Linux systemd user units/lingering, and macOS LaunchAgents/LaunchDaemons. Recommendation: the normal desktop engine runs independently of the PWA under the interactive user's identity; closing the PWA does not stop transfers, while logout/reboot triggers durable recovery rather than a promise of uninterrupted transfer. Unattended operation remains an explicit opt-in with a separately configured service identity and filesystem/credential boundary. Platform adapters, installers and lifecycle tests are not implemented; exact startup mechanisms and supported-version behavior remain open research items.
+
+
+## Mobile transfer lifecycle and capability boundaries
+
+Added `research/mobile-transfer-lifecycle.md` after reviewing current Android and Apple platform guidance. Recommendation: Android/iOS PWAs are primarily control and monitoring clients for a persistent desktop/remote engine; closing or backgrounding the phone UI must not affect jobs already owned by that engine. PWA-only direct FTP/FTPS/SFTP transfers are not promised to continue while backgrounded. Native Android may later use user-initiated transfer jobs/WorkManager within OS quotas and restrictions. Apple's background URLSession supports HTTP/HTTPS transfers, not FTP/FTPS/SFTP, and does not create a general-purpose persistent socket service. Native mobile execution is deferred pending separate feasibility and real-device testing. No mobile implementation or platform validation is claimed.
