@@ -309,6 +309,12 @@ def recover_interrupted_promotion(root: str | Path) -> Path:
         except (OSError, ValueError, KeyError, TypeError, PromotionError) as exc:
             raise PromotionError("restore journal is invalid") from exc
 
+        if pointer["version"] == version and pointer["sha256"] != expected:
+            # The pointer already names this journal's version. A digest
+            # disagreement is corruption or an interrupted metadata conflict,
+            # never evidence that this directory is an unactivated candidate.
+            # In particular, do not delete the active version directory.
+            raise PromotionError("active pointer and restore journal digest disagree")
         if pointer["version"] == version and pointer["sha256"] == expected:
             _atomic_json(journal_path, {
                 "version": version, "sha256": expected, "phase": "COMPLETE",
