@@ -1934,10 +1934,13 @@ External credential stores and remote filesystems cannot participate in a SQLite
 
 ##### 7. Backup and restore model
 
-- Use SQLite's online backup API or a coordinated clean shutdown; do not copy only the main database file while WAL writes are active.
+- Prefer SQLite's online backup API for live snapshots. It reads a consistent database snapshot while allowing source readers and writers to continue; incremental backup can bound I/O. VACUUM INTO is an acceptable alternative when a compact, consistent snapshot is useful, but it requires sufficient free space and interrupted output may be incomplete.
+- Never copy only the main database file while WAL writes are active. A raw file-level copy is permitted only after all database connections are cleanly closed and journal state is settled; otherwise committed data may remain in the WAL sidecar.
+- Write backups to a new, access-restricted temporary destination; finish the backup successfully, close it, then validate it independently with PRAGMA integrity_check, PRAGMA foreign_key_check, expected migration version/checksum and required metadata. Only then atomically promote it to the verified-backup name on the same filesystem.
+- Maintain a backup manifest containing creation time, engine version, schema version, migration checksums, backup method, database byte size and a cryptographic digest. Keep manifest and backup free of raw credentials, session tokens and worker lease tokens.
 - Back up the SQLite database and secret-store material separately. A database backup without the corresponding recoverable credential provider may restore profiles whose credentials are unavailable; surface these as requiring credential repair.
-- Encrypt backups at rest, restrict access and verify backup integrity on a schedule. Never include secrets in backup filenames or logs.
-- Restore sequence: stop engine/workers; restore database; restore or reconnect the secret provider; validate schema/integrity/foreign keys; revoke all prior sessions; fence all old worker leases; reconcile in-flight jobs and finalisation intents; then resume scheduling.
+- Encrypt backups at rest, restrict access and verify backup integrity on a schedule. Protect the encryption key separately from the backup medium; never include secrets in backup filenames or logs.
+- Restore sequence: stop engine/workers and prevent concurrent database access; restore into a staging path; validate the backup manifest, digest, schema/migration checksums, integrity_check and foreign_key_check; atomically replace the live database only after validation; restore or reconnect the secret provider; revoke all prior sessions; fence all old worker leases; reconcile in-flight jobs and finalisation intents; then resume scheduling.
 - Never replay old worker leases after restore. Generate a new engine instance identity and new lease generations.
 - Provisional recovery objectives remain RPO based on last verified backup and RTO target of four hours; validate with timed restore drills before making commitments.
 
@@ -1951,19 +1954,21 @@ External credential stores and remote filesystems cannot participate in a SQLite
 - State transition, event and outbox insert commit or roll back together.
 - Crash between finalisation intent, filesystem rename and completion transaction; reconciliation produces correct outcome.
 - Worker lease expiry/reassignment rejects stale generation progress.
-- WAL checkpoint, backup during active reads/writes, restore with active/expired leases and integrity checks.
+- WAL-mode online backup during concurrent reads/writes, plus VACUUM INTO snapshot validation where supported; prove committed transactions are present in the snapshot and uncommitted transactions are absent.
+- Reject truncated/corrupt backups, manifest digest mismatch, migration checksum mismatch and foreign-key violations without replacing the live database; test atomic promotion and recovery after interruption.
+- Restore with active/expired leases, old sessions, missing credential-provider material and in-flight finalisation intents; verify old leases cannot resume and jobs are reconciled before scheduling.
 - Retention compaction never deletes active jobs, unresolved attention cases or unpublished events.
 - Database busy/locked/full/read-only/corrupt conditions fail safely with bounded retries and diagnostics.
 - Secret references remain opaque; deleting/replacing credentials and restoring a DB without provider backup are handled explicitly.
 
-**Open decisions:** exact DDL and ID encoding; JSON versus normalised columns for protocol-specific options and snapshots; event cursor strategy; outbox delivery guarantees and retention; SQLite synchronous mode and checkpoint policy per platform; encryption/key custody for backups; credential-store orphan reconciliation; and retention defaults. Resolve these in the first schema migration review and prototype. No migration has been applied and no schema test has been run by this design update.
+**Open decisions:** JSON versus normalised columns for protocol-specific options and snapshots; outbox delivery guarantees and retention; SQLite synchronous mode and checkpoint policy per platform; encryption/key custody for backups; credential-store orphan reconciliation; and retention defaults. The online-backup and restore procedure is now specified, but backup/restore automation and failure-injection tests remain unimplemented.
 
 
 #### 2.7B Baseline SQLite DDL and migration plan (2026-12-02)
 
 **Status:** IN PROGRESS — proposed baseline migration for engineering review. The SQL below is a concrete starting point, not an applied migration. It targets SQLite 3.38+ (for built-in JSON functions) and intentionally avoids newer optional syntax where possible. The first implementation must run this DDL in a clean test database, validate every constraint and test upgrades before it is accepted.
 
-The SQL is mirrored byte-for-byte in `database/migrations/0001_initial_schema.sql`. The schema now uses composite owner-scoped foreign keys for `job_events`: a job event must reference a canonical event and transfer job owned by the same owner. GitHub Actions validate this invariant in an isolated SQLite database, alongside the migration mirror and transaction checks. This is schema validation only; no production database has been created or migrated.
+The SQL is mirrored byte-for-byte in `database/migrations/0001_initial_schema.sql`. The schema now uses composite owner-scoped foreign keys for `job_events`: a job event must reference a canonical event and transfer job owned by the same owner. GitHub Actions run 46850342807 passed the migration mirror and isolated SQLite checks, including two-owner transfer fixtures, deferred job/attempt references, cross-owner event rejection, mismatched attempt rejection, lease pairing, single-active-lease enforcement, lease generation after release, restrictive owner deletion and transaction rollback. This is schema validation only; no production database has been created or migrated.
 
 ##### 1. Baseline migration: core schema
 
