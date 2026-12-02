@@ -151,6 +151,12 @@ def promote_database(
         if _digest(staged) != digest:
             raise PromotionError("staged candidate digest mismatch")
         _fsync_directory(staging)
+        # Persist candidate identity before publishing the version directory.
+        # Recovery can then distinguish an unactivated candidate from an older
+        # retained database if the process dies between rename and pointer swap.
+        _atomic_json(root / "restore-journal.json", {
+            "version": version, "sha256": digest, "phase": "CANDIDATE_VERIFIED",
+        })
         os.replace(staging, final_dir)
         _fsync_directory(root)
     except BaseException:
@@ -160,9 +166,8 @@ def promote_database(
             shutil.rmtree(staging)
         raise
 
-    _atomic_json(root / "restore-journal.json", {
-        "version": version, "sha256": digest, "phase": "CANDIDATE_VERIFIED",
-    })
+    if interrupt_at == "after_version_publish":
+        raise RuntimeError("injected interruption after version directory publish")
     if interrupt_at == "before_pointer":
         raise RuntimeError("injected interruption before active pointer swap")
 
@@ -205,8 +210,16 @@ def recover_interrupted_promotion(root: str | Path) -> Path:
                 "version": version, "sha256": expected, "phase": "COMPLETE",
             })
         elif phase in ("CANDIDATE_VERIFIED", "SWAP_STARTED"):
-            # Pointer never switched; verified old database remains authoritative.
-            pass
+            # Pointer never switched; retain the old database and discard only
+            # this journal-identified, digest-matching unactivated candidate.
+            candidate_dir = root / version
+            if candidate_dir.exists():
+                candidate_db = candidate_dir / "database.sqlite"
+                if (candidate_dir.is_symlink() or not candidate_db.is_file()
+                        or _digest(candidate_db) != expected):
+                    raise PromotionError("unactivated candidate failed recovery validation")
+                shutil.rmtree(candidate_dir)
+                _fsync_directory(root)
         else:
             raise PromotionError("journal and active pointer disagree")
 
