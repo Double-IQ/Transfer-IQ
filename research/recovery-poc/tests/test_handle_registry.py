@@ -8,6 +8,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from handle_registry import DatabaseHandleRegistry, HandleQuiescenceTimeout, HandleRegistryError
 from promotion import PromotionError, active_database, promote_database, recover_interrupted_promotion
+from restore_coordinator import RestoreCoordinator, RestoreCoordinationError
 
 def make_db(path: Path, value: str) -> None:
     with sqlite3.connect(path) as connection:
@@ -324,7 +325,6 @@ def test_restore_coordinator_fails_closed_when_worker_shutdown_is_not_confirmed(
     promote_database(root, "db-old", old_source)
     registry = DatabaseHandleRegistry()
     coordinator = RestoreCoordinator(tmp_path / "engine.lock", registry)
-    from restore_coordinator import RestoreCoordinationError
     with pytest.raises(RestoreCoordinationError, match="worker shutdown"):
         coordinator.restore(
             root, "db-new", new_source,
@@ -333,3 +333,23 @@ def test_restore_coordinator_fails_closed_when_worker_shutdown_is_not_confirmed(
             timeout=1,
         )
     assert read_marker(active_database(root)) == "old"
+
+
+def test_active_database_remains_valid_after_live_wal_writes_and_checkpoint(tmp_path: Path) -> None:
+    root, source = tmp_path / "store", tmp_path / "initial.sqlite"
+    make_db(source, "initial")
+    live = promote_database(root, "db-live", source)
+    connection = sqlite3.connect(live)
+    try:
+        connection.execute("PRAGMA journal_mode=WAL")
+        connection.execute("INSERT INTO marker VALUES ('normal-live-write')")
+        connection.commit()
+        connection.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+    finally:
+        connection.close()
+    # The activation digest is not a checksum of the mutable live database.
+    assert active_database(root) == live
+    with sqlite3.connect(live) as connection:
+        assert connection.execute(
+            "SELECT value FROM marker WHERE value='normal-live-write'"
+        ).fetchone()
