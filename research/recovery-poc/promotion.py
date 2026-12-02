@@ -137,8 +137,15 @@ def promote_database(
     candidate: str | Path,
     *,
     interrupt_at: str | None = None,
+    handle_registry=None,
 ) -> Path:
-    """Promote a candidate; interruption hooks exist only for tests."""
+    """Promote a candidate; interruption hooks exist only for tests.
+
+    If supplied, the process-local registry must already be quiesced and empty.
+    This is not a cross-process engine-wide coordination guarantee.
+    """
+    if handle_registry is not None and not handle_registry.is_quiesced:
+        raise PromotionError("database handle quiescence is required before promotion")
     root = Path(root)
     candidate = Path(candidate)
     version = _validate_version(version)
