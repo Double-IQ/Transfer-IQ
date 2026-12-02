@@ -42,11 +42,14 @@ class DatabaseHandleRegistry:
             connection = sqlite3.connect(database, **kwargs)
             yield connection
         finally:
-            if connection is not None:
-                connection.close()
-            with self._condition:
-                self._active -= 1
-                self._condition.notify_all()
+            try:
+                if connection is not None:
+                    connection.close()
+            finally:
+                # Release registry accounting even if SQLite close raises.
+                with self._condition:
+                    self._active -= 1
+                    self._condition.notify_all()
 
     @contextmanager
     def quiesce(self, timeout: float) -> Iterator[None]:
