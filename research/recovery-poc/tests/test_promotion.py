@@ -218,3 +218,61 @@ def test_invalid_version_identifiers_are_rejected(
     make_database(candidate, "candidate")
     with pytest.raises(PromotionError, match="invalid version"):
         promote_database(tmp_path / "store", version, candidate)
+
+
+def test_killed_process_during_candidate_copy_leaves_old_database_recoverable(
+    tmp_path: Path,
+) -> None:
+    root = tmp_path / "store"
+    first = tmp_path / "first.sqlite"
+    second = tmp_path / "second.sqlite"
+    make_database(first, "old")
+    make_database(second, "new")
+    promote_database(root, "db-one", first)
+
+    signal = tmp_path / "staging-ready"
+    child_code = """
+import shutil, sys, time
+from pathlib import Path
+import promotion
+root, candidate, signal = map(Path, sys.argv[1:4])
+def interrupted_copy(source, destination):
+    with Path(source).open("rb") as src, Path(destination).open("wb") as dst:
+        dst.write(src.read(max(1, Path(source).stat().st_size // 2)))
+        dst.flush()
+    signal.write_text("ready", encoding="utf-8")
+    while True:
+        time.sleep(1)
+promotion.shutil.copyfile = interrupted_copy
+promotion.promote_database(root, "db-two", candidate)
+"""
+    env = os.environ.copy()
+    source_root = Path(__file__).resolve().parents[1]
+    env["PYTHONPATH"] = str(source_root) + os.pathsep + env.get("PYTHONPATH", "")
+    child = subprocess.Popen(
+        [sys.executable, "-c", child_code, str(root), str(second), str(signal)],
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env,
+    )
+    try:
+        deadline = time.monotonic() + 15
+        while not signal.exists() and time.monotonic() < deadline:
+            if child.poll() is not None:
+                stdout, stderr = child.communicate()
+                pytest.fail(f"child exited during staging: {stdout} {stderr}")
+            time.sleep(0.05)
+        assert signal.exists(), "child did not reach interrupted copy"
+        child.kill()
+        child.wait(timeout=10)
+    finally:
+        if child.poll() is None:
+            child.kill()
+            child.wait(timeout=10)
+        if child.stdout:
+            child.stdout.close()
+        if child.stderr:
+            child.stderr.close()
+
+    assert list(root.glob(".staging-*")), "expected abandoned staging directory"
+    recovered = recover_interrupted_promotion(root)
+    assert marker(recovered) == "old"
+    assert not list(root.glob(".staging-*"))
