@@ -3219,3 +3219,8 @@ Added `research/connection-management.md` to define the Site Manager profile mod
 
 Added research/remote-file-browsing.md to define the normalized remote-entry model, safe path/navigation semantics, FTP MLSD → LIST → NLST fallback, SFTP attribute handling, byte-safe filename identity, Unicode-safe display, large-directory streaming and snapshot paging, bounded caching, sorting/filtering, mutation consistency and RB-01–RB-15 acceptance tests. The design explicitly avoids pretending FTP/SFTP provide universal server-side pagination, preserves the last known-good view after refresh failure, treats symlinks and ambiguous mutation outcomes carefully, and keeps protocol paths separate from local OS path handling. This is a research/design contract only; no remote browser, listing adapter or runtime cache is claimed.
 
+
+## Remote file operations and safe mutation model
+
+Added research/remote-file-operations.md defining the common durable operation lifecycle, idempotency and stale-state checks, conflict policies, safe upload/download finalisation, mkdir/rename/delete/permissions semantics, bounded recursive operations, partial-result handling and FO-01–FO-16 acceptance tests. The design explicitly treats ambiguous disconnects as reconciliation cases, distinguishes server-side rename from copy-verify-delete, protects existing destinations during replacement, and makes recursive deletion non-atomic and opt-in. This is a research/design contract only; no production file-operation runtime is claimed.
+
