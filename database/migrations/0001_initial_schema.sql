@@ -270,6 +270,7 @@ CREATE TABLE engine_events (
     occurred_at         INTEGER NOT NULL CHECK (occurred_at > 0),
     created_at          INTEGER NOT NULL CHECK (created_at > 0),
     UNIQUE(owner_id, stream_sequence),
+    UNIQUE(owner_id, event_id),
     CHECK (
         (resource_type IS NULL AND resource_id IS NULL AND resource_version IS NULL)
         OR
@@ -282,16 +283,24 @@ CREATE INDEX idx_engine_events_resource
     ON engine_events(owner_id, resource_type, resource_id, resource_version);
 
 CREATE TABLE job_events (
-    event_id            TEXT PRIMARY KEY REFERENCES engine_events(event_id) ON DELETE RESTRICT,
-    job_id              TEXT NOT NULL REFERENCES transfer_jobs(job_id) ON DELETE RESTRICT,
-    attempt_id          TEXT REFERENCES transfer_attempts(attempt_id) ON DELETE RESTRICT,
+    event_id            TEXT NOT NULL,
+    owner_id            TEXT NOT NULL,
+    job_id              TEXT NOT NULL,
+    attempt_id          TEXT,
     job_sequence        INTEGER NOT NULL CHECK (job_sequence > 0),
+    PRIMARY KEY(owner_id, event_id),
     UNIQUE(job_id, job_sequence),
+    FOREIGN KEY (owner_id, event_id)
+        REFERENCES engine_events(owner_id, event_id) ON DELETE RESTRICT,
+    FOREIGN KEY (owner_id, job_id)
+        REFERENCES transfer_jobs(owner_id, job_id) ON DELETE RESTRICT,
     FOREIGN KEY (job_id, attempt_id)
         REFERENCES transfer_attempts(job_id, attempt_id) ON DELETE RESTRICT
 );
 CREATE INDEX idx_job_events_job_sequence
     ON job_events(job_id, job_sequence);
+CREATE INDEX idx_job_events_owner_job
+    ON job_events(owner_id, job_id, job_sequence);
 
 CREATE TABLE event_outbox (
     outbox_id           TEXT PRIMARY KEY,
