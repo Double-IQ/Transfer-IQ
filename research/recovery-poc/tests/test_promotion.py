@@ -794,3 +794,35 @@ def test_missing_journal_after_pointer_switch_preserves_active_database(
     assert active_path.exists()
     assert marker(active_path) == "new"
     assert (root / "db-old" / "database.sqlite").exists()
+
+
+@pytest.mark.parametrize("damaged_journal", [
+    "",
+    '{"version":"db-new","sha256":"',
+    '{"version":"db-new","sha256":"' + ("0" * 64) + '","phase":',
+    '{"version":"db-new","sha256":"' + ("0" * 64) + '","phase":"SWAP_STARTED","extra":true}',
+])
+def test_truncated_or_corrupt_journal_after_pointer_switch_preserves_both_versions(
+    tmp_path: Path, damaged_journal: str,
+) -> None:
+    root = tmp_path / "store"
+    old_source = tmp_path / "old.sqlite"
+    new_source = tmp_path / "new.sqlite"
+    make_database(old_source, "old")
+    make_database(new_source, "new")
+    promote_database(root, "db-old", old_source)
+
+    with pytest.raises(RuntimeError, match="after active pointer"):
+        promote_database(root, "db-new", new_source, interrupt_at="after_pointer")
+
+    pointer_before = (root / "active.json").read_bytes()
+    old_path = root / "db-old" / "database.sqlite"
+    new_path = root / "db-new" / "database.sqlite"
+    (root / "restore-journal.json").write_text(damaged_journal, encoding="utf-8")
+
+    with pytest.raises(PromotionError):
+        recover_interrupted_promotion(root)
+
+    assert (root / "active.json").read_bytes() == pointer_before
+    assert old_path.exists() and marker(old_path) == "old"
+    assert new_path.exists() and marker(new_path) == "new"
