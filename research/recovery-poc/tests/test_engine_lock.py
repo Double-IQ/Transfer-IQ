@@ -69,3 +69,31 @@ time.sleep(60)
             child.stdout.close()
         if child.stderr:
             child.stderr.close()
+
+
+def test_interrupted_acquire_closes_unowned_file_handle(tmp_path: Path, monkeypatch) -> None:
+    path = tmp_path / "engine.lock"
+    lock = EngineFileLock(path, timeout=1)
+    def interrupt(*args, **kwargs):
+        raise KeyboardInterrupt
+    if os.name == "nt":
+        monkeypatch.setattr("msvcrt.locking", interrupt)
+    else:
+        monkeypatch.setattr("fcntl.flock", interrupt)
+    with pytest.raises(KeyboardInterrupt):
+        lock.acquire()
+    assert lock._file is None
+
+
+def test_lock_object_can_be_reused_after_failed_acquire(tmp_path: Path) -> None:
+    path = tmp_path / "engine.lock"
+    held = EngineFileLock(path, timeout=0.2).acquire()
+    contender = EngineFileLock(path, timeout=0.02, poll_interval=0.005)
+    try:
+        with pytest.raises(LockTimeout):
+            contender.acquire()
+        assert contender._file is None
+    finally:
+        held.release()
+    with contender:
+        assert contender._file is not None
