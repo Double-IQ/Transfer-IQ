@@ -117,3 +117,28 @@ def test_lock_rejects_non_regular_existing_path(tmp_path: Path) -> None:
     path.mkdir()
     with pytest.raises(OSError):
         EngineFileLock(path, timeout=0.1).acquire()
+
+
+def test_release_clears_lock_ownership_when_close_raises(tmp_path: Path) -> None:
+    lock = EngineFileLock(tmp_path / "engine.lock").acquire()
+    underlying = lock._file
+
+    class CloseRaises:
+        def fileno(self):
+            return underlying.fileno()
+
+        def seek(self, *args):
+            return underlying.seek(*args)
+
+        def close(self):
+            underlying.close()
+            raise OSError("injected close failure")
+
+    lock._file = CloseRaises()
+    with pytest.raises(OSError, match="injected close failure"):
+        lock.release()
+    assert lock._file is None
+
+    # The OS lock is released despite the wrapper reporting a close error.
+    with EngineFileLock(tmp_path / "engine.lock", timeout=0.2):
+        pass
