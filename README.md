@@ -3239,3 +3239,8 @@ Added `research/transfer-integrity-and-verification.md` defining SHA-256 verific
 ## Transfer notifications and activity alerts
 
 Added `research/transfer-notifications-and-alerts.md` defining durable in-app activity, optional Web Push and desktop notifications, mobile capability boundaries, owner/device preferences, quiet hours, privacy-safe payloads, deduplication, retries/rate limits and NA-01–NA-15 acceptance tests. Notifications remain best-effort signals over the durable engine event log; no production notification service is claimed.
+
+
+## Engine diagnostics, logging and observability
+
+Added `research/engine-diagnostics-and-observability.md` defining separate liveness/readiness dimensions, structured redacted logging, safe user-controlled diagnostic bundles, bounded metrics/tracing, retention, correlation IDs and DG-01–DG-18 acceptance tests. This is a design contract only; no production observability stack is claimed.
