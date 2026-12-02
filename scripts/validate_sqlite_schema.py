@@ -37,6 +37,15 @@ def read_master_ddl() -> str:
     return text[content_start:fence_end].strip() + "\n"
 
 
+
+def expect_integrity_error(db: sqlite3.Connection, sql: str, params: tuple, label: str) -> None:
+    try:
+        db.execute(sql, params)
+    except sqlite3.IntegrityError:
+        return
+    fail(f"Expected SQLite integrity rejection: {label}")
+
+
 def main() -> None:
     require(MIGRATION.exists(), "Baseline migration file is missing")
     master_ddl = read_master_ddl()
@@ -153,6 +162,147 @@ def main() -> None:
                 and ("transfer_jobs", "job_id", "job_id") in fk_pairs,
                 "job_events must bind job_id to its matching owner")
 
+        # Build two complete owner-scoped transfer fixtures. The job row is
+        # inserted before its attempt; current_attempt_id is then set after
+        # the attempt exists, exercising the deferred circular relationship.
+        db.executemany(
+            """INSERT INTO owners
+               (owner_id, password_hash, created_at, updated_at, version, event_sequence)
+               VALUES (?, ?, ?, ?, ?, ?)""",
+            [("owner_test_0002", "test-only-hash", 1, 1, 1, 0)],
+        )
+        for owner, root, connection in (
+            ("owner_test_0001", "root_test_0001", "conn_test_0001"),
+            ("owner_test_0002", "root_test_0002", "conn_test_0002"),
+        ):
+            db.execute(
+                """INSERT INTO filesystem_roots
+                   (root_id, owner_id, display_name, engine_path_ref,
+                    permissions_json, created_at, updated_at, version)
+                   VALUES (?, ?, ?, ?, '{}', 1, 1, 1)""",
+                (root, owner, "Test root", "os-ref-" + owner),
+            )
+            db.execute(
+                """INSERT INTO connection_profiles
+                   (connection_id, owner_id, name, protocol, host, port,
+                    username, authentication_method, settings_json,
+                    created_at, updated_at, version)
+                   VALUES (?, ?, 'Test remote', 'sftp', 'example.invalid',
+                           22, 'test', 'password', '{}', 1, 1, 1)""",
+                (connection, owner),
+            )
+        for owner, job, root, connection, attempt in (
+            ("owner_test_0001", "job_test_0001", "root_test_0001",
+             "conn_test_0001", "attempt_test_0001"),
+            ("owner_test_0002", "job_test_0002", "root_test_0002",
+             "conn_test_0002", "attempt_test_0002"),
+        ):
+            db.execute(
+                """INSERT INTO transfer_jobs
+                   (job_id, owner_id, operation, source_kind, source_root_id,
+                    source_relative_path, destination_kind, destination_connection_id,
+                    destination_relative_path, direction, conflict_policy,
+                    verification_policy, state, current_attempt_id,
+                    created_at, updated_at)
+                   VALUES (?, ?, 'copy', 'local', ?, 'source.bin', 'remote',
+                           ?, 'destination.bin', 'upload', 'ask', 'size',
+                           'QUEUED', NULL, 1, 1)""",
+                (job, owner, root, connection),
+            )
+            db.execute(
+                """INSERT INTO transfer_attempts
+                   (attempt_id, job_id, attempt_number, state, started_at, created_at)
+                   VALUES (?, ?, 1, 'VALIDATING', 1, 1)""",
+                (attempt, job),
+            )
+            db.execute(
+                "UPDATE transfer_jobs SET current_attempt_id = ? WHERE job_id = ?",
+                (attempt, job),
+            )
+
+        # Add a transfer-scoped canonical event for owner 1 and its index row.
+        db.execute(
+            """INSERT INTO engine_events
+               (event_id, owner_id, stream_sequence, schema_version, event_type,
+                resource_type, resource_id, resource_version, payload_json,
+                occurred_at, created_at)
+               VALUES ('event_job_0001', 'owner_test_0001', 2, 1,
+                       'transfer.created', 'transfer', 'job_test_0001', 1,
+                       '{}', 2, 2)"""
+        )
+        db.execute(
+            """INSERT INTO job_events
+               (event_id, owner_id, job_id, attempt_id, job_sequence)
+               VALUES ('event_job_0001', 'owner_test_0001',
+                       'job_test_0001', 'attempt_test_0001', 1)"""
+        )
+
+        expect_integrity_error(
+            db,
+            """INSERT INTO job_events
+               (event_id, owner_id, job_id, attempt_id, job_sequence)
+               VALUES ('event_job_0001', 'owner_test_0001',
+                       'job_test_0002', 'attempt_test_0002', 1)""",
+            (), "cross-owner canonical event attached to another owner's job",
+        )
+        expect_integrity_error(
+            db,
+            """INSERT INTO job_events
+               (event_id, owner_id, job_id, attempt_id, job_sequence)
+               VALUES ('event_job_0001', 'owner_test_0001',
+                       'job_test_0001', 'attempt_test_0002', 2)""",
+            (), "job event references an attempt belonging to another job",
+        )
+
+        # A lease must bind to the same job/attempt pair; the partial unique
+        # index must prevent two unreleased, unrevoked leases for one job.
+        db.execute(
+            """INSERT INTO worker_leases
+               (lease_id, job_id, attempt_id, worker_id, generation,
+                token_hash, issued_at, expires_at)
+               VALUES ('lease_test_0001', 'job_test_0001',
+                       'attempt_test_0001', 'worker_test_0001', 1,
+                       'test-hash-1', 1, 100)"""
+        )
+        expect_integrity_error(
+            db,
+            """INSERT INTO worker_leases
+               (lease_id, job_id, attempt_id, worker_id, generation,
+                token_hash, issued_at, expires_at)
+               VALUES ('lease_test_bad', 'job_test_0001',
+                       'attempt_test_0002', 'worker_test_0002', 2,
+                       'test-hash-bad', 1, 100)""",
+            (), "worker lease references an attempt from another job",
+        )
+        expect_integrity_error(
+            db,
+            """INSERT INTO worker_leases
+               (lease_id, job_id, attempt_id, worker_id, generation,
+                token_hash, issued_at, expires_at)
+               VALUES ('lease_test_duplicate', 'job_test_0001',
+                       'attempt_test_0001', 'worker_test_0002', 2,
+                       'test-hash-2', 1, 100)""",
+            (), "two active leases exist for one job",
+        )
+        db.execute(
+            "UPDATE worker_leases SET released_at = 2 WHERE lease_id = 'lease_test_0001'"
+        )
+        db.execute(
+            """INSERT INTO worker_leases
+               (lease_id, job_id, attempt_id, worker_id, generation,
+                token_hash, issued_at, expires_at)
+               VALUES ('lease_test_0002', 'job_test_0001',
+                       'attempt_test_0001', 'worker_test_0002', 2,
+                       'test-hash-2', 3, 100)"""
+        )
+
+        # Restrictive ownership references must stop deleting an owner while
+        # durable transfer history still belongs to it.
+        expect_integrity_error(
+            db, "DELETE FROM owners WHERE owner_id = ?",
+            ("owner_test_0001",), "owner deletion with retained transfer history",
+        )
+
         require(not db.execute("PRAGMA foreign_key_check").fetchall(),
                 "Foreign-key check reported violations")
         require(db.execute("PRAGMA integrity_check").fetchone()[0] == "ok",
@@ -163,6 +313,10 @@ def main() -> None:
         print("PASS: foreign keys and integrity checks are clean.")
         print("PASS: event sequence, engine event and outbox commit atomically.")
         print("PASS: rollback leaves neither a phantom event nor a sequence gap.")
+        print("PASS: deferred job/attempt references and owner-scoped transfer fixtures are valid.")
+        print("PASS: cross-owner events and mismatched job/attempt references are rejected.")
+        print("PASS: leases enforce job/attempt pairing and one active lease per job.")
+        print("PASS: retained transfer history prevents accidental owner deletion.")
         print("NOTE: This validates schema mechanics, not application-level migrations or runtime security.")
     finally:
         db.close()
