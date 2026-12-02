@@ -285,6 +285,7 @@ paths:
       security: [{ sessionCookie: [], csrfHeader: [] }]
       parameters: [{ $ref: '#/components/parameters/IfMatch' }]
       responses:
+        '412': { $ref: '#/components/responses/PreconditionFailed' }
         '428': { $ref: '#/components/responses/PreconditionRequired' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
@@ -502,6 +503,7 @@ paths:
           application/json:
             schema: { $ref: '#/components/schemas/RootPatchRequest' }
       responses:
+        '412': { $ref: '#/components/responses/PreconditionFailed' }
         '428': { $ref: '#/components/responses/PreconditionRequired' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
@@ -922,6 +924,7 @@ components:
         Cookie values are opaque and are never returned in JSON.
       schema: { type: string }
     ETag:
+      required: true
       description: Strong opaque resource version validator returned on versioned resource reads and updates.
       schema: { type: string }
   parameters:
