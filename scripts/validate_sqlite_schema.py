@@ -237,11 +237,22 @@ def main() -> None:
                        'job_test_0001', 'attempt_test_0001', 1)"""
         )
 
+        for event_id, sequence in (("event_job_bad_owner", 3),
+                                    ("event_job_bad_attempt", 4)):
+            db.execute(
+                """INSERT INTO engine_events
+                   (event_id, owner_id, stream_sequence, schema_version, event_type,
+                    resource_type, resource_id, resource_version, payload_json,
+                    occurred_at, created_at)
+                   VALUES (?, 'owner_test_0001', ?, 1, 'transfer.test',
+                           'transfer', 'job_test_0001', 1, '{}', ?, ?)""",
+                (event_id, sequence, sequence, sequence),
+            )
         expect_integrity_error(
             db,
             """INSERT INTO job_events
                (event_id, owner_id, job_id, attempt_id, job_sequence)
-               VALUES ('event_job_0001', 'owner_test_0001',
+               VALUES ('event_job_bad_owner', 'owner_test_0001',
                        'job_test_0002', 'attempt_test_0002', 1)""",
             (), "cross-owner canonical event attached to another owner's job",
         )
@@ -249,7 +260,7 @@ def main() -> None:
             db,
             """INSERT INTO job_events
                (event_id, owner_id, job_id, attempt_id, job_sequence)
-               VALUES ('event_job_0001', 'owner_test_0001',
+               VALUES ('event_job_bad_attempt', 'owner_test_0001',
                        'job_test_0001', 'attempt_test_0002', 2)""",
             (), "job event references an attempt belonging to another job",
         )
