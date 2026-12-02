@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import errno
 import os
+import stat
 import time
 from pathlib import Path
 from types import TracebackType
@@ -33,9 +34,18 @@ class EngineFileLock:
     def acquire(self) -> Self:
         if self._file is not None:
             raise RuntimeError("lock object already acquired")
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        self._file = self.path.open("a+b")
+        fd = None
         try:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            flags = os.O_CREAT | os.O_RDWR
+            # Prevent a pre-existing symlink from redirecting the lock onto
+            # an unrelated file on platforms that expose O_NOFOLLOW.
+            flags |= getattr(os, "O_NOFOLLOW", 0)
+            fd = os.open(self.path, flags, 0o600)
+            if not stat.S_ISREG(os.fstat(fd).st_mode):
+                raise OSError("engine lock path is not a regular file")
+            self._file = os.fdopen(fd, "r+b")
+            fd = None
             if os.name == "nt":
                 self._file.seek(0, os.SEEK_END)
                 if self._file.tell() == 0:
@@ -66,6 +76,8 @@ class EngineFileLock:
         except BaseException:
             # acquire() has not returned, so its context manager cannot release this handle.
             # Close it for timeout, I/O error and cancellation alike.
+            if fd is not None:
+                os.close(fd)
             if self._file is not None:
                 self._file.close()
                 self._file = None
