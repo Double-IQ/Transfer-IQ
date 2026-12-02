@@ -71,11 +71,49 @@ def main() -> None:
             )
         }
         for table in (
-            "owners", "sessions", "connection_profiles", "transfer_jobs",
-            "transfer_attempts", "worker_leases", "engine_events",
-            "job_events", "event_outbox", "api_idempotency", "audit_events",
+            "schema_migrations", "engine_metadata", "owners", "sessions",
+            "connection_profiles", "transfer_jobs", "transfer_attempts",
+            "worker_leases", "engine_events", "job_events", "event_outbox",
+            "api_idempotency", "audit_events",
         ):
             require(table in tables, f"Expected schema table is missing: {table}")
+
+        migration_columns = {
+            row["name"] for row in db.execute("PRAGMA table_info(schema_migrations)")
+        }
+        require(migration_columns == {
+            "version", "name", "checksum", "applied_at", "engine_version"
+        }, "schema_migrations must record version, name, checksum, applied time and engine version")
+        db.execute(
+            """INSERT INTO schema_migrations
+               (version, name, checksum, applied_at, engine_version)
+               VALUES (?, ?, ?, ?, ?)""",
+            (1, "0001_initial_schema.sql", "a" * 64, 1, "0.1.0-test"),
+        )
+        expect_integrity_error(
+            db,
+            """INSERT INTO schema_migrations
+               (version, name, checksum, applied_at, engine_version)
+               VALUES (?, ?, ?, ?, ?)""",
+            (1, "0001_duplicate.sql", "b" * 64, 2, "0.1.0-test"),
+            "duplicate migration version",
+        )
+        expect_integrity_error(
+            db,
+            """INSERT INTO schema_migrations
+               (version, name, checksum, applied_at, engine_version)
+               VALUES (?, ?, ?, ?, ?)""",
+            (2, "0001_initial_schema.sql", "c" * 64, 2, "0.1.0-test"),
+            "duplicate migration filename",
+        )
+        expect_integrity_error(
+            db,
+            """INSERT INTO schema_migrations
+               (version, name, checksum, applied_at, engine_version)
+               VALUES (?, ?, ?, ?, ?)""",
+            (2, "0002_bad_checksum.sql", "not-a-sha256", 2, "0.1.0-test"),
+            "invalid migration checksum format",
+        )
 
         owner_columns = {
             row["name"] for row in db.execute("PRAGMA table_info(owners)")
@@ -321,6 +359,7 @@ def main() -> None:
 
         print("PASS: migration matches the master README SQL exactly.")
         print(f"PASS: SQLite {sqlite3.sqlite_version} created all expected tables.")
+        print("PASS: migration ledger enforces unique versions/names and lowercase SHA-256 checksums.")
         print("PASS: foreign keys and integrity checks are clean.")
         print("PASS: event sequence, engine event and outbox commit atomically.")
         print("PASS: rollback leaves neither a phantom event nor a sequence gap.")
