@@ -9,6 +9,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import shutil
 import sqlite3
 import tempfile
@@ -40,12 +41,9 @@ def _digest(path: Path) -> str:
 
 
 def _validate_version(version: object) -> str:
-    if (not isinstance(version, str) or not version.startswith("db-")
-            or len(version) <= 3 or "/" in version or "\\" in version
-            or version in (".", "..")):
+    if not isinstance(version, str) or re.fullmatch(r"db-[A-Za-z0-9][A-Za-z0-9_-]{0,63}", version) is None:
         raise PromotionError("invalid version identifier")
     return version
-
 
 def _validate_digest(digest: object) -> str:
     if (not isinstance(digest, str) or len(digest) != 64
