@@ -76,11 +76,22 @@ def _atomic_json(path: Path, value: dict) -> None:
     fd, temporary_name = tempfile.mkstemp(prefix=".pending-", dir=path.parent)
     temporary = Path(temporary_name)
     try:
-        with os.fdopen(fd, "w", encoding="utf-8", newline="") as stream:
-            json.dump(value, stream, sort_keys=True, separators=(",", ":"))
-            stream.write("\n")
-            stream.flush()
-            os.fsync(stream.fileno())
+        # fdopen takes ownership only after it succeeds. Keep the raw descriptor
+        # tracked until then so wrapper/setup failures cannot leak it.
+        raw_fd = fd
+        try:
+            stream = os.fdopen(raw_fd, "w", encoding="utf-8", newline="")
+            raw_fd = None
+            with stream:
+                json.dump(value, stream, sort_keys=True, separators=(",", ":"))
+                stream.write("\\n")
+                stream.flush()
+                os.fsync(stream.fileno())
+        finally:
+            if raw_fd is not None:
+                os.close(raw_fd)
+        # The previous metadata remains authoritative until the complete,
+        # flushed temporary file is atomically published.
         os.replace(temporary, path)
         _fsync_directory(path.parent)
     finally:
