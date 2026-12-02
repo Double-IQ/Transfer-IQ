@@ -3214,3 +3214,8 @@ Added `research/transfer-scheduling-and-concurrency.md`. Recommendation: a durab
 
 Added `research/connection-management.md` to define the Site Manager profile model, strict separation of profile metadata and credentials, secret-free import/export, FTP and explicit-FTPS negotiation, protected passive data channels, SFTP host-key trust and changed-key handling, TLS certificate validation, staged asynchronous connection tests, safe reconnect/retry rules, server capability discovery, UX behaviour and CM-01–CM-14 acceptance tests. The design requires no silent FTPS downgrade, no automatic SSH host-key replacement, no blind replay of ambiguous destructive operations, and no secret exposure through APIs or diagnostics. This is a research/design contract only; no connection-management runtime implementation or passing test suite is claimed.
 
+
+## Remote file browsing and directory model
+
+Added research/remote-file-browsing.md to define the normalized remote-entry model, safe path/navigation semantics, FTP MLSD → LIST → NLST fallback, SFTP attribute handling, byte-safe filename identity, Unicode-safe display, large-directory streaming and snapshot paging, bounded caching, sorting/filtering, mutation consistency and RB-01–RB-15 acceptance tests. The design explicitly avoids pretending FTP/SFTP provide universal server-side pagination, preserves the last known-good view after refresh failure, treats symlinks and ambiguous mutation outcomes carefully, and keeps protocol paths separate from local OS path handling. This is a research/design contract only; no remote browser, listing adapter or runtime cache is claimed.
+
