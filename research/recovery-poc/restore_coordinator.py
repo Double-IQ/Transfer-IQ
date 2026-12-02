@@ -7,10 +7,11 @@ not magically stop worker processes that ignore the supervisor protocol.
 from __future__ import annotations
 
 from pathlib import Path
+import sqlite3
 from typing import Callable
 
 from engine_lock import EngineFileLock, LockTimeout
-from promotion import promote_database
+from promotion import active_database, promote_database
 
 
 class RestoreCoordinationError(RuntimeError):
@@ -43,6 +44,22 @@ class RestoreCoordinator:
                 with self.handle_registry.quiesce(timeout=timeout):
                     if not self.handle_registry.is_quiesced:
                         raise RestoreCoordinationError("local database handles remain open")
+                    # Verify the WAL checkpoint after every known handle closes.
+                    live_database = active_database(root)
+                    try:
+                        with sqlite3.connect(live_database, timeout=timeout) as connection:
+                            checkpoint = connection.execute(
+                                "PRAGMA wal_checkpoint(TRUNCATE)"
+                            ).fetchone()
+                    except sqlite3.Error as exc:
+                        raise RestoreCoordinationError(
+                            "active database WAL checkpoint failed"
+                        ) from exc
+                    if (checkpoint is None or checkpoint[0] != 0
+                            or (checkpoint[1] >= 0 and checkpoint[2] != checkpoint[1])):
+                        raise RestoreCoordinationError(
+                            f"active database WAL checkpoint was incomplete: {checkpoint}"
+                        )
                     return promote_database(
                         root, version, candidate,
                         handle_registry=self.handle_registry,
