@@ -117,7 +117,7 @@ def promote_database(
     versions.mkdir()
     staged = versions / "database.sqlite"
     shutil.copyfile(candidate, staged)
-    with staged.open("rb") as stream:
+    with staged.open("rb+") as stream:
         os.fsync(stream.fileno())
     _validate_database(staged)
     if _digest(staged) != digest:
