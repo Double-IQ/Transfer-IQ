@@ -3111,3 +3111,6 @@ The recovery PoC now tests abrupt coordinator termination while a WAL TRUNCATE c
 
 
 The latest recovery-PoC increment hardens SQLite path handling: read-only validation now builds a URI-encoded file URI from the resolved path, so valid paths containing `#`, `?` or `%` are handled correctly, and symlinked candidate database inputs are rejected. Regression tests and the PoC notes are committed (implementation `461cb6e`, tests `4522eb3`, PoC notes `c7c35bc`). GitHub Actions has not triggered runs for these commits, so this increment is **committed but not cross-platform verified**. The Phase 1 gate remains NOT PASSED; no production recovery strategy is approved.
+
+
+The process-local SQLite handle registry now decrements its active-handle count and notifies quiescence waiters in a nested `finally` block, even if `sqlite3.Connection.close()` raises. Without this, a close error could strand the registry's count and cause restore quiescence to time out indefinitely. A regression test injects a close failure, confirms accounting returns to zero, and verifies quiescence can subsequently be entered. Implementation and test are committed; fresh cross-platform CI is pending.
