@@ -3249,3 +3249,8 @@ Added `research/engine-diagnostics-and-observability.md` defining separate liven
 ## Transfer history, audit trail and retention
 
 Added `research/transfer-history-and-audit.md` defining separate job history, operational events, security audit records and diagnostic logs; owner-scoped access, append-oriented audit semantics, safe export, bounded retention cleanup, UTC ordering and HA-01–HA-15 acceptance tests. The design explicitly avoids claiming local SQLite audit data is tamper-proof. No production history/audit subsystem is claimed.
+
+
+## PWA interface and interaction system
+
+Added `research/pwa-interface-and-ux.md` defining the responsive application shell, desktop dual-pane and mobile layouts, local/remote engine identity, file-pane interactions, transfer confirmation, Site Manager trust surfaces, queue/activity views, settings, accessibility and offline behaviour, with UI-01–UI-18 acceptance tests. This is a UX contract, not a completed visual design or implemented PWA.
