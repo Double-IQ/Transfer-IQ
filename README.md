@@ -3104,3 +3104,6 @@ This README is the one master project document. Keep it current throughout the p
 
 
 The recovery PoC now includes expanded journal-restart tests: repeated recovery across pre-/post-pointer boundaries, stale CANDIDATE_VERIFIED and SWAP_STARTED states, strict journal shape validation, and fail-closed handling of altered candidate files. The implementation and tests are committed; the latest cross-platform Actions runs are queued, so this is not yet recorded as a passing platform matrix. Phase 1 remains NOT PASSED and production recovery components remain outstanding.
+
+
+The recovery PoC now tests abrupt coordinator termination while a WAL TRUNCATE checkpoint is blocked by an outstanding reader snapshot. It verifies old-generation preservation, committed-data recovery, no independent WAL/SHM deletion, engine-lock release, and successful retry after the reader closes. The test is committed and CI is pending; this does not prove hard power-loss durability. Phase 1 remains NOT PASSED.
