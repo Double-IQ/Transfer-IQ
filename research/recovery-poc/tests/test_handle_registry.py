@@ -918,3 +918,109 @@ while True:
             worker.stdout.close()
         if worker.stderr:
             worker.stderr.close()
+
+
+def test_killed_coordinator_while_wal_checkpoint_is_blocked_by_reader_recovers_cleanly(
+    tmp_path: Path,
+) -> None:
+    import subprocess
+    root, old_source, new_source = tmp_path / "store", tmp_path / "old.sqlite", tmp_path / "new.sqlite"
+    make_db(old_source, "old")
+    make_db(new_source, "new")
+    promote_database(root, "db-old", old_source)
+    old_path = active_database(root)
+
+    # Pin a WAL reader snapshot before a later committed write. TRUNCATE
+    # checkpoint cannot complete while this reader remains open.
+    reader = sqlite3.connect(old_path, timeout=0.1)
+    reader.execute("PRAGMA journal_mode=WAL")
+    reader.execute("BEGIN")
+    assert reader.execute("SELECT value FROM marker").fetchone()[0] == "old"
+    with sqlite3.connect(old_path, timeout=0.1) as writer:
+        writer.execute("PRAGMA wal_autocheckpoint=0")
+        writer.execute("INSERT INTO marker VALUES ('committed-behind-reader')")
+        writer.commit()
+
+    wal_path = Path(str(old_path) + "-wal")
+    shm_path = Path(str(old_path) + "-shm")
+    assert wal_path.exists() and wal_path.stat().st_size > 0
+    assert shm_path.exists()
+
+    checkpoint_started = tmp_path / "checkpoint-started"
+    checkpoint_finished = tmp_path / "checkpoint-finished"
+    child_code = """
+import sys, time
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+from handle_registry import DatabaseHandleRegistry
+from restore_coordinator import RestoreCoordinator
+root, candidate, lock, started, finished = map(Path, sys.argv[2:7])
+def before_checkpoint():
+    started.write_text("entered checkpoint boundary", encoding="utf-8")
+def after_checkpoint():
+    finished.write_text("checkpoint returned", encoding="utf-8")
+RestoreCoordinator(lock, DatabaseHandleRegistry()).restore(
+    root, "db-new", candidate,
+    stop_workers=lambda timeout: True,
+    # Deliberately emulate a supervisor that missed the external reader.
+    wait_external_handles_closed=lambda timeout: True,
+    timeout=30,
+    before_checkpoint=before_checkpoint,
+    after_checkpoint=after_checkpoint,
+)
+"""
+    source_root = Path(__file__).resolve().parents[1]
+    child = subprocess.Popen(
+        [sys.executable, "-c", child_code, str(source_root), str(root),
+         str(new_source), str(tmp_path / "engine.lock"),
+         str(checkpoint_started), str(checkpoint_finished)],
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+    )
+    try:
+        _wait_for_file(checkpoint_started, child, timeout=15)
+        # Give SQLite time to enter its bounded busy wait behind the pinned
+        # reader. It must not reach the post-checkpoint callback.
+        time.sleep(0.4)
+        assert child.poll() is None
+        assert not checkpoint_finished.exists()
+        child.kill()
+        child.wait(timeout=10)
+        assert wal_path.exists()
+        assert shm_path.exists()
+
+        # Startup validation is safe while the old reader is still open and
+        # must not switch the active pointer or unlink its sidecars.
+        recovered = recover_interrupted_promotion(root)
+        assert recovered == old_path
+        assert active_database(root) == old_path
+        assert wal_path.exists() and shm_path.exists()
+
+        reader.rollback()
+        reader.close()
+        with sqlite3.connect(old_path) as connection:
+            values = {row[0] for row in connection.execute("SELECT value FROM marker")}
+        assert "old" in values
+        assert "committed-behind-reader" in values
+
+        # Once the reader is gone, a fresh coordinator can checkpoint and
+        # complete the restore. The engine lock was released by process death.
+        coordinator = RestoreCoordinator(tmp_path / "engine.lock", DatabaseHandleRegistry())
+        promoted = coordinator.restore(
+            root, "db-new", new_source,
+            stop_workers=lambda timeout: True,
+            wait_external_handles_closed=lambda timeout: True,
+            timeout=3,
+        )
+        assert read_marker(promoted) == "new"
+    finally:
+        try:
+            reader.close()
+        except sqlite3.Error:
+            pass
+        if child.poll() is None:
+            child.kill()
+            child.wait(timeout=10)
+        if child.stdout:
+            child.stdout.close()
+        if child.stderr:
+            child.stderr.close()
