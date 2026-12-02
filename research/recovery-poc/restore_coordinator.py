@@ -46,15 +46,19 @@ class RestoreCoordinator:
                         raise RestoreCoordinationError("local database handles remain open")
                     # Verify the WAL checkpoint after every known handle closes.
                     live_database = active_database(root)
+                    connection = None
                     try:
-                        with sqlite3.connect(live_database, timeout=timeout) as connection:
-                            checkpoint = connection.execute(
-                                "PRAGMA wal_checkpoint(TRUNCATE)"
-                            ).fetchone()
+                        connection = sqlite3.connect(live_database, timeout=timeout)
+                        checkpoint = connection.execute(
+                            "PRAGMA wal_checkpoint(TRUNCATE)"
+                        ).fetchone()
                     except sqlite3.Error as exc:
                         raise RestoreCoordinationError(
                             "active database WAL checkpoint failed"
                         ) from exc
+                    finally:
+                        if connection is not None:
+                            connection.close()
                     if (checkpoint is None or checkpoint[0] != 0
                             or (checkpoint[1] >= 0 and checkpoint[2] != checkpoint[1])):
                         raise RestoreCoordinationError(
