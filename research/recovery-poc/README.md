@@ -85,3 +85,6 @@ The OS lock acquisition path now closes its open file handle on every unsuccessf
 
 
 The restore coordinator now enforces a single monotonic end-to-end timeout budget. Engine-lock acquisition, worker shutdown, external-handle confirmation, local handle quiescence and the coordinator-owned SQLite checkpoint each receive only the time remaining from the original deadline; an expired stage fails closed before promotion. A regression test makes early stages consume the budget and confirms the later stage is not granted a fresh full timeout and the original active database remains selected. The source and test are committed; fresh Ubuntu/Windows/macOS CI verification is pending.
+
+
+A registry cleanup edge case is now covered: if a connection's `close()` raises, the registry still releases its active-handle accounting and wakes waiters. The regression test confirms a later quiescence window can be entered rather than hanging behind a stale count. This is committed, but the updated cross-platform workflow has not yet been observed.
