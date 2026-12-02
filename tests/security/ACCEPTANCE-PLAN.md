@@ -245,3 +245,6 @@ The implementation must preserve the following ownership boundaries. These assig
 
 
 **Restore journal restart/idempotency:** The PoC now exercises repeated recovery after candidate publication, before pointer swap, and after pointer swap. It verifies recovery is stable across repeated restarts, removes only a candidate identified by a valid CANDIDATE_VERIFIED/SWAP_STARTED journal while the old pointer remains active, and fails closed for malformed or unknown journal states, extra fields, and changed candidate bytes. These are deterministic process/restart tests; platform CI is pending.
+
+
+**Coordinator termination during a blocked checkpoint:** A subprocess now enters the restore coordinator's WAL TRUNCATE checkpoint while an external reader pins an older WAL snapshot, then is forcibly terminated before checkpoint completion. Recovery must retain the old active pointer, preserve committed data, leave WAL/SHM lifecycle to SQLite, and allow a subsequent coordinator to acquire the released engine lock and retry after the reader closes. The test uses a deterministic pre-checkpoint synchronization hook and a bounded observation interval; it does not claim hard power-loss durability.
