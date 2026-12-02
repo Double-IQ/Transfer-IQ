@@ -1881,7 +1881,7 @@ Required uniqueness and integrity rules:
 - Unique `transfer_attempts(job_id, attempt_number)`.
 - Unique `worker_leases(job_id, generation)`; index active leases by expiry and worker ID. Enforce at most one unreleased/unrevoked lease per job using a partial unique index where supported, plus transactional claim logic.
 - Unique `transfer_checkpoints(attempt_id, sequence)`; index latest checkpoint by attempt and descending sequence.
-- Unique `job_events(job_id, sequence)`; index global event cursor by event ID/time if the chosen cursor requires it.
+- Unique `job_events(job_id, job_sequence)`; each job-event row carries `owner_id` and uses composite foreign keys to prove that its canonical `engine_events` row and `transfer_jobs` row belong to the same owner. The database rejects cross-owner event attachment even if an application query omits an ownership check.
 - Unique `job_commands(owner_id, command_type, idempotency_key)` or a clearly defined owner/scope/key tuple; document command key retention.
 - Unique `api_idempotency(owner_id, scope, idempotency_key)`.
 - Index `transfer_jobs(owner_id, state, updated_at)`, `transfer_jobs(state, created_at)`, and `transfer_jobs(current_attempt_id)`.
@@ -1945,7 +1945,7 @@ External credential stores and remote filesystems cannot participate in a SQLite
 
 - Fresh database creation and migration ledger checksum validation.
 - Upgrade from every supported schema version; interrupted migration and backup restore.
-- Foreign-key enforcement on every connection; owner isolation on every resource query.
+- Foreign-key enforcement on every connection; composite owner-scoped event/job relationships reject attaching another owner's event to a job.
 - Two schedulers concurrently claiming one job; partial unique lease constraint and transaction prevent double ownership.
 - Duplicate idempotency key with same request returns the original result; different request hash is rejected.
 - State transition, event and outbox insert commit or roll back together.
@@ -1963,7 +1963,7 @@ External credential stores and remote filesystems cannot participate in a SQLite
 
 **Status:** IN PROGRESS — proposed baseline migration for engineering review. The SQL below is a concrete starting point, not an applied migration. It targets SQLite 3.38+ (for built-in JSON functions) and intentionally avoids newer optional syntax where possible. The first implementation must run this DDL in a clean test database, validate every constraint and test upgrades before it is accepted.
 
-The SQL is mirrored byte-for-byte in `database/migrations/0001_initial_schema.sql`. GitHub Actions run 46848756765 verifies the mirror, executes the DDL in an isolated in-memory SQLite database, checks foreign keys/integrity, and exercises durable event-sequence commit/rollback. This is schema validation only; no production database has been created or migrated.
+The SQL is mirrored byte-for-byte in `database/migrations/0001_initial_schema.sql`. The schema now uses composite owner-scoped foreign keys for `job_events`: a job event must reference a canonical event and transfer job owned by the same owner. GitHub Actions validate this invariant in an isolated SQLite database, alongside the migration mirror and transaction checks. This is schema validation only; no production database has been created or migrated.
 
 ##### 1. Baseline migration: core schema
 
@@ -2242,6 +2242,7 @@ CREATE TABLE engine_events (
     occurred_at         INTEGER NOT NULL CHECK (occurred_at > 0),
     created_at          INTEGER NOT NULL CHECK (created_at > 0),
     UNIQUE(owner_id, stream_sequence),
+    UNIQUE(owner_id, event_id),
     CHECK (
         (resource_type IS NULL AND resource_id IS NULL AND resource_version IS NULL)
         OR
@@ -2254,16 +2255,24 @@ CREATE INDEX idx_engine_events_resource
     ON engine_events(owner_id, resource_type, resource_id, resource_version);
 
 CREATE TABLE job_events (
-    event_id            TEXT PRIMARY KEY REFERENCES engine_events(event_id) ON DELETE RESTRICT,
-    job_id              TEXT NOT NULL REFERENCES transfer_jobs(job_id) ON DELETE RESTRICT,
-    attempt_id          TEXT REFERENCES transfer_attempts(attempt_id) ON DELETE RESTRICT,
+    event_id            TEXT NOT NULL,
+    owner_id            TEXT NOT NULL,
+    job_id              TEXT NOT NULL,
+    attempt_id          TEXT,
     job_sequence        INTEGER NOT NULL CHECK (job_sequence > 0),
+    PRIMARY KEY(owner_id, event_id),
     UNIQUE(job_id, job_sequence),
+    FOREIGN KEY (owner_id, event_id)
+        REFERENCES engine_events(owner_id, event_id) ON DELETE RESTRICT,
+    FOREIGN KEY (owner_id, job_id)
+        REFERENCES transfer_jobs(owner_id, job_id) ON DELETE RESTRICT,
     FOREIGN KEY (job_id, attempt_id)
         REFERENCES transfer_attempts(job_id, attempt_id) ON DELETE RESTRICT
 );
 CREATE INDEX idx_job_events_job_sequence
     ON job_events(job_id, job_sequence);
+CREATE INDEX idx_job_events_owner_job
+    ON job_events(owner_id, job_id, job_sequence);
 
 CREATE TABLE event_outbox (
     outbox_id           TEXT PRIMARY KEY,
