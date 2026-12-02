@@ -250,3 +250,86 @@ while True:
             worker.stdout.close()
         if worker.stderr:
             worker.stderr.close()
+
+
+def test_restore_coordinator_serializes_worker_shutdown_handle_close_and_promotion(tmp_path: Path) -> None:
+    import subprocess
+    from engine_lock import EngineFileLock
+    from restore_coordinator import RestoreCoordinator
+    root, old_source, new_source = tmp_path / "store", tmp_path / "old.sqlite", tmp_path / "new.sqlite"
+    make_db(old_source, "old")
+    make_db(new_source, "new")
+    promote_database(root, "db-old", old_source)
+    old_path = active_database(root)
+    ready, shutdown = tmp_path / "worker-ready", tmp_path / "worker-stop"
+    worker_code = """
+import sqlite3, sys, time
+from pathlib import Path
+database, ready, shutdown = map(Path, sys.argv[1:4])
+connection = sqlite3.connect(database)
+connection.execute("PRAGMA journal_mode=WAL")
+connection.execute("PRAGMA wal_autocheckpoint=0")
+connection.execute("INSERT INTO marker VALUES (?)", ("worker-durable-write",))
+connection.commit()
+ready.write_text("ready")
+while not shutdown.exists():
+    time.sleep(0.02)
+connection.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+connection.close()
+"""
+    worker = subprocess.Popen(
+        [sys.executable, "-c", worker_code, str(old_path), str(ready), str(shutdown)],
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+    )
+    registry = DatabaseHandleRegistry()
+    coordinator = RestoreCoordinator(tmp_path / "engine.lock", registry)
+    try:
+        _wait_for_file(ready, worker)
+        assert Path(str(old_path) + "-wal").exists()
+        def stop_workers(timeout: float) -> bool:
+            shutdown.write_text("stop", encoding="utf-8")
+            try:
+                stdout, stderr = worker.communicate(timeout=timeout)
+            except subprocess.TimeoutExpired:
+                return False
+            assert worker.returncode == 0, f"worker failed: {stdout} {stderr}"
+            return True
+        def handles_closed(timeout: float) -> bool:
+            return worker.poll() is not None
+        promoted = coordinator.restore(
+            root, "db-new", new_source,
+            stop_workers=stop_workers,
+            wait_external_handles_closed=handles_closed,
+            timeout=5,
+        )
+        assert promoted == active_database(root)
+        assert read_marker(promoted) == "new"
+        with sqlite3.connect(old_path) as connection:
+            assert connection.execute(
+                "SELECT value FROM marker WHERE value='worker-durable-write'"
+            ).fetchone()
+    finally:
+        if worker.poll() is None:
+            worker.kill()
+            worker.wait(timeout=10)
+        if worker.stdout:
+            worker.stdout.close()
+        if worker.stderr:
+            worker.stderr.close()
+
+def test_restore_coordinator_fails_closed_when_worker_shutdown_is_not_confirmed(tmp_path: Path) -> None:
+    root, old_source, new_source = tmp_path / "store", tmp_path / "old.sqlite", tmp_path / "new.sqlite"
+    make_db(old_source, "old")
+    make_db(new_source, "new")
+    promote_database(root, "db-old", old_source)
+    registry = DatabaseHandleRegistry()
+    coordinator = RestoreCoordinator(tmp_path / "engine.lock", registry)
+    from restore_coordinator import RestoreCoordinationError
+    with pytest.raises(RestoreCoordinationError, match="worker shutdown"):
+        coordinator.restore(
+            root, "db-new", new_source,
+            stop_workers=lambda timeout: False,
+            wait_external_handles_closed=lambda timeout: True,
+            timeout=1,
+        )
+    assert read_marker(active_database(root)) == "old"
