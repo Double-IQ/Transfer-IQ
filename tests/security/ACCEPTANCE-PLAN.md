@@ -123,7 +123,7 @@ The backend language/framework is not fixed by this plan. Use the selected imple
 
 | Design source | Test groups |
 |---|---|
-| api/SECURITY-REVIEW.md SEC-API-01 | AUTH-10 |
+| api/EVENTS.md EVT-01–EVT-12 | WebSocket handshake, owner isolation, snapshot/replay, backpressure and redaction |\n| api/SECURITY-REVIEW.md SEC-API-01 | AUTH-10 |
 | SEC-API-02 and filesystem-root contract | FS-01–FS-08 |
 | SEC-API-03 and credential contract | CRED-01–CRED-07 |
 | SEC-API-04 and outbound policy | NET-01–NET-10 |
