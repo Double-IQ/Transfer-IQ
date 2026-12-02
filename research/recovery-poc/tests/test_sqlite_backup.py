@@ -10,7 +10,8 @@ def test_online_backup_captures_committed_wal_data(tmp_path: Path) -> None:
 
     source = sqlite3.connect(source_path)
     try:
-        source.execute("PRAGMA journal_mode=WAL")
+        assert source.execute("PRAGMA journal_mode=WAL").fetchone()[0].lower() == "wal"
+        source.execute("PRAGMA wal_autocheckpoint=0")
         source.execute("PRAGMA foreign_keys=ON")
         source.executescript(
             """
@@ -25,16 +26,20 @@ def test_online_backup_captures_committed_wal_data(tmp_path: Path) -> None:
         )
         source.commit()
 
-        # The backup API must include committed state even if it has not been
-        # checkpointed into the main database file.
-        assert source.execute("PRAGMA wal_checkpoint(PASSIVE)").fetchone() is not None
-        with sqlite3.connect(backup_path) as destination:
+        # Do not checkpoint before taking the snapshot. The Online Backup API
+        # must include committed content held in the WAL.
+        destination = sqlite3.connect(backup_path)
+        try:
             source.backup(destination)
-
+        finally:
+            destination.close()
     finally:
         source.close()
 
-    with sqlite3.connect(backup_path) as snapshot:
+    snapshot = sqlite3.connect(backup_path)
+    try:
         assert snapshot.execute("PRAGMA integrity_check").fetchone() == ("ok",)
         assert snapshot.execute("PRAGMA foreign_key_check").fetchall() == []
         assert snapshot.execute("SELECT COUNT(*) FROM child").fetchone() == (1,)
+    finally:
+        snapshot.close()
