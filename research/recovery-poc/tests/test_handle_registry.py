@@ -1058,3 +1058,19 @@ def test_restore_timeout_is_one_total_budget_across_all_stages(tmp_path: Path) -
     assert [name for name, _ in calls] == ["shutdown", "external"]
     assert calls[1][1] < calls[0][1]
     assert read_marker(active_database(root)) == "old"
+
+
+def test_close_error_still_releases_registry_accounting(tmp_path: Path, monkeypatch) -> None:
+    class BrokenCloseConnection:
+        def close(self) -> None:
+            raise sqlite3.OperationalError("injected close failure")
+
+    registry = DatabaseHandleRegistry()
+    monkeypatch.setattr("handle_registry.sqlite3.connect", lambda *args, **kwargs: BrokenCloseConnection())
+    with pytest.raises(sqlite3.OperationalError, match="injected close failure"):
+        with registry.connect(tmp_path / "unused.sqlite"):
+            pass
+
+    assert registry.active_handles == 0
+    with registry.quiesce(timeout=0.1):
+        assert registry.is_quiesced
