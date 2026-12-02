@@ -142,3 +142,31 @@ def test_release_clears_lock_ownership_when_close_raises(tmp_path: Path) -> None
     # The OS lock is released despite the wrapper reporting a close error.
     with EngineFileLock(tmp_path / "engine.lock", timeout=0.2):
         pass
+
+
+def test_failed_acquire_clears_ownership_even_if_close_raises(tmp_path: Path, monkeypatch) -> None:
+    import engine_lock
+
+    real_fdopen = os.fdopen
+
+    class CloseRaises:
+        def __init__(self, wrapped):
+            self.wrapped = wrapped
+
+        def fileno(self):
+            return self.wrapped.fileno()
+
+        def close(self):
+            self.wrapped.close()
+            raise OSError("injected acquisition cleanup failure")
+
+    monkeypatch.setattr(engine_lock.os, "fdopen", lambda *a, **k: CloseRaises(real_fdopen(*a, **k)))
+    if os.name == "nt":
+        monkeypatch.setattr("msvcrt.locking", lambda *a, **k: (_ for _ in ()).throw(KeyboardInterrupt()))
+    else:
+        monkeypatch.setattr("fcntl.flock", lambda *a, **k: (_ for _ in ()).throw(KeyboardInterrupt()))
+
+    lock = EngineFileLock(tmp_path / "engine.lock", timeout=0.2)
+    with pytest.raises(OSError, match="injected acquisition cleanup failure"):
+        lock.acquire()
+    assert lock._file is None
