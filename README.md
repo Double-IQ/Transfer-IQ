@@ -3128,3 +3128,6 @@ Atomic restore-metadata publication now tracks ownership of the raw temporary-fi
 
 
 Directory durability handling is now stricter on POSIX: directory sync opens with O_DIRECTORY and O_NOFOLLOW where available, then verifies the opened descriptor is a directory before syncing. New failure-injection tests distinguish three publication boundaries: an os.replace failure leaves the previous metadata intact; a directory-fsync failure occurs after replacement, so the new metadata may already be visible and must be reconciled during recovery; and symlinked directory targets are rejected where POSIX flags support it. Windows directory fsync remains unavailable through this implementation and is explicitly not claimed. Cross-platform CI is pending.
+
+
+Recovery now fails closed if the active pointer and restore journal name the same database version but carry different SHA-256 identities. This is distinct from an unactivated candidate: the directory may already be the live database, so recovery must preserve it and leave the pointer untouched. Regression tests cover both `CANDIDATE_VERIFIED` and `SWAP_STARTED` journal phases and assert the active database remains readable. Implementation `fd81a6c` and tests `d66d15c` are committed; cross-platform CI evidence is pending. This is prototype crash-recovery evidence, not a hard power-loss durability claim.
