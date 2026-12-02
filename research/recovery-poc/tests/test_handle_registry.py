@@ -788,3 +788,73 @@ def test_interruption_after_verified_checkpoint_keeps_old_generation_and_recover
         timeout=2,
     )
     assert read_marker(promoted) == "new"
+
+
+def test_killed_process_after_verified_checkpoint_recovers_old_generation(
+    tmp_path: Path,
+) -> None:
+    import subprocess
+    root, old_source, new_source = tmp_path / "store", tmp_path / "old.sqlite", tmp_path / "new.sqlite"
+    make_db(old_source, "old")
+    make_db(new_source, "new")
+    promote_database(root, "db-old", old_source)
+    old_path = active_database(root)
+    with sqlite3.connect(old_path) as connection:
+        connection.execute("PRAGMA journal_mode=WAL")
+        connection.execute("PRAGMA wal_autocheckpoint=0")
+        connection.execute("INSERT INTO marker VALUES ('committed-before-kill')")
+        connection.commit()
+
+    signal = tmp_path / "checkpoint-complete"
+    child_code = """
+import sys, time
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+from handle_registry import DatabaseHandleRegistry
+from restore_coordinator import RestoreCoordinator
+root, candidate, lock, signal = map(Path, sys.argv[2:6])
+def stop_workers(timeout): return True
+def external_handles_closed(timeout): return True
+def after_checkpoint():
+    signal.write_text("checkpoint verified", encoding="utf-8")
+    while True: time.sleep(1)
+RestoreCoordinator(lock, DatabaseHandleRegistry()).restore(
+    root, "db-new", candidate,
+    stop_workers=stop_workers,
+    wait_external_handles_closed=external_handles_closed,
+    timeout=2,
+    after_checkpoint=after_checkpoint,
+)
+"""
+    source_root = Path(__file__).resolve().parents[1]
+    child = subprocess.Popen(
+        [sys.executable, "-c", child_code, str(source_root), str(root),
+         str(new_source), str(tmp_path / "engine.lock"), str(signal)],
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+    )
+    try:
+        deadline = time.monotonic() + 15
+        while not signal.exists() and time.monotonic() < deadline:
+            if child.poll() is not None:
+                stdout, stderr = child.communicate()
+                pytest.fail(f"child exited before verified checkpoint: {stdout} {stderr}")
+            time.sleep(0.05)
+        assert signal.exists(), "child did not reach post-checkpoint boundary"
+        child.kill()
+        child.wait(timeout=10)
+    finally:
+        if child.poll() is None:
+            child.kill()
+            child.wait(timeout=10)
+        if child.stdout:
+            child.stdout.close()
+        if child.stderr:
+            child.stderr.close()
+
+    recovered = recover_interrupted_promotion(root)
+    assert recovered == old_path
+    assert read_marker(recovered) == "old"
+    with sqlite3.connect(recovered) as connection:
+        assert connection.execute(
+            "SELECT value FROM marker WHERE value='committed-before-kill'"
+        ).fetchone()
