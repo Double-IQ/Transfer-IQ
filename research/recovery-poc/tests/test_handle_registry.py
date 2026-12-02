@@ -27,6 +27,8 @@ def test_open_handle_stays_attached_to_retired_database_after_pointer_switch(tmp
     old_connection = sqlite3.connect(old_path)
     try:
         old_connection.execute("PRAGMA journal_mode=WAL")
+        assert Path(str(old_path) + "-wal").exists()
+        # SHM may be created lazily; it remains paired with this database path.
         old_connection.execute("INSERT INTO marker VALUES ('write-from-old-handle')")
         promote_database(root, "db-new", new_source)
         new_path = active_database(root)
