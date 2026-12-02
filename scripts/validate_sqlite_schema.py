@@ -82,6 +82,7 @@ def main() -> None:
                VALUES (?, ?, ?, ?, ?, ?)""",
             ("owner_test_0001", "test-only-password-hash", 1, 1, 1, 0),
         )
+        db.commit()
         db.execute("BEGIN IMMEDIATE")
         db.execute(
             "UPDATE owners SET event_sequence = event_sequence + 1 WHERE owner_id = ?",
