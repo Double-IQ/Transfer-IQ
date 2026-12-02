@@ -1696,7 +1696,7 @@ Diagnostics are redacted, bounded and paginated. A support bundle is generated a
 
 #### 2.5D OpenAPI 3.1 contract baseline (2026-12-02)
 
-**Status:** IN PROGRESS — first machine-readable API baseline committed at \`api/openapi.yaml\`. It is a design artefact, not a generated server/client, deployed API or test-passing implementation.
+**Status:** IN PROGRESS — first machine-readable API baseline committed at api/openapi.yaml. The OpenAPI 3.1 structural/reference validator passed in GitHub Actions (run 46840972638); request examples have been added. This remains a design artefact, not a generated server/client or deployed API.
 
 The specification currently defines:
 - OpenAPI 3.1 document metadata, proposed local/remote server placeholders, tags and reusable security schemes.
@@ -1707,13 +1707,13 @@ The specification currently defines:
 
 **Important review notes before implementation:**
 1. Treat the document as a contract baseline, not yet a frozen API. Resolve the remaining design decisions recorded in §§2.5A–2.5C.
-2. Run an OpenAPI 3.1 validator and resolve every structural/reference error. Then add request/response examples and negative cases for security-sensitive operations.
+2. Structural/reference validation now passes using openapi-spec-validator 0.7.2 in GitHub Actions. Continue with semantic linting and negative examples for security-sensitive operations.
 3. Reconcile HTTP semantics consistently, especially 201 versus 202 for connection creation, 412 versus 409 for version failures, cookie attributes on loopback HTTP versus remote HTTPS, and WebSocket handshake documentation.
 4. Confirm that every response uses the common envelope and that every route has complete success and error responses. The first baseline intentionally leaves some response details concise.
 5. Decide whether the trusted local administration session is a separate authentication mechanism or a local pairing/capability extension; do not implement the placeholder security scheme as-is without that review.
 6. Generate client types only after the contract passes linting and review. Server handlers and generated clients must not silently diverge from this file.
 
-No live endpoint, generated SDK, validator result or implementation is claimed by this commit.
+Validation evidence: GitHub Actions run 46840972638 completed the Validate OpenAPI 3.1 step successfully against the example-enriched specification. This validates document structure and references only; it is not a semantic security review, endpoint test or implementation test.
 
 #### 2.6 WebSocket event contract (provisional)
 
@@ -2712,7 +2712,7 @@ Transfer-IQ/
 |---|---|---|---|
 | P2.1 | Component responsibilities and dependency boundaries | IN PROGRESS | Initial component ownership/dependency map documented; review against real workflows |
 | P2.2 | Common protocol adapter contract | IN PROGRESS | Capability-based logical interface drafted; refine after independent server interoperability evidence |
-| P2.3 | HTTP API routes, schemas and error contract | IN PROGRESS | Route designs in §§2.5A–2.5C and initial machine-readable OpenAPI 3.1 baseline at api/openapi.yaml; validate/lint, reconcile HTTP semantics, complete examples and security/error coverage before freezing |
+| P2.3 | HTTP API routes, schemas and error contract | IN PROGRESS | OpenAPI 3.1 structural/reference validation passes in GitHub Actions; request examples added. Remaining: semantic lint, complete negative/security examples, reconcile HTTP semantics and review security boundaries before freezing |
 | P2.4 | WebSocket events and reconnect contract | IN PROGRESS | Authenticated event envelope, committed-event rule and snapshot-first recovery drafted; replay mechanism remains open |
 | P2.5 | Data model and entity relationships | IN PROGRESS | Logical schema and concrete baseline DDL drafted in §§2.7A–2.7B; resolve composite owner/job/attempt/lease constraints, then execute migration and recovery tests |
 | P2.6 | Transfer state machine and legal transitions | IN PROGRESS | API command mapping in §2.5A and worker pause/cancel/finalisation acknowledgement in §2.5B; complete edge-case transition review |
