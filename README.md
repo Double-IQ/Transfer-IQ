@@ -1004,6 +1004,188 @@ Before Phase 1 can close, the following must be approved:
 
 **Exit criteria:** Frontend and backend responsibilities are unambiguous; schemas and state transitions are documented; security boundaries are reviewed.
 
+
+### Phase 2 working design — component boundaries and contracts (2026-12-02)
+
+**Status:** IN PROGRESS — design baseline only. This defines responsibilities and proposed boundaries; it does not claim that components, APIs or candidate technologies have been implemented or validated. Phase 1 feasibility blockers remain open.
+
+#### 2.1 Component map and ownership
+
+The engine is authoritative for connections, filesystem access, transfer jobs, scheduling and durable state. The PWA presents and requests actions; it must not independently perform protocol transfers or become the source of truth for job status.
+
+| Component | Owns / is responsible for | Must not do |
+|---|---|---|
+| PWA application shell | Navigation, responsive layouts, user interaction, display preferences and client-side presentation state | Hold server passwords/private keys; perform FTP/SFTP transfers; invent authoritative job state |
+| PWA data/session client | API requests, session lifecycle, WebSocket connection, reconnect and snapshot refresh | Treat cached data as current authority; persist bearer secrets in localStorage or service-worker caches |
+| API / transport layer | HTTP routing, WebSocket handshake, request parsing, schema validation, rate limits and consistent response envelopes | Contain protocol-specific transfer logic or long-running blocking I/O |
+| Authentication and authorisation | Owner identity, pairing/bootstrap, session validation/revocation, CSRF/Origin/Host checks and resource ownership checks | Return secret material or trust client-supplied owner/resource identifiers |
+| Application services | Use cases for connections, browsing, transfer commands, history, settings and diagnostics; orchestrate domain and infrastructure interfaces | Bypass policy checks or write database rows from arbitrary API handlers |
+| Domain/core | Transfer state machine, legal transitions, job/connection value types, capability rules, conflict and retry policy | Depend directly on FastAPI, SQLite, browser code or a specific protocol library |
+| Persistence layer | SQLite repositories, migrations, transaction boundaries, durable commands, job leases and recovery queries | Store passwords/private keys/session tokens in plaintext or hold transactions open during network I/O |
+| Credential provider | Save, resolve, replace and revoke secret references using the platform's protected store | Expose secret values through ordinary API responses, events, logs or database records |
+| Filesystem service | Register permitted roots; browse and perform authorised local file operations; enforce path and symlink boundaries | Accept arbitrary unrestricted absolute paths from the PWA |
+| Connection manager | Validate connection profiles, resolve credential references, apply destination policy and coordinate protocol sessions | Persist live protocol objects or share a connection object across unrelated workers |
+| Protocol adapters | Implement a common FTP, explicit FTPS or SFTP operation contract and report capabilities/errors | Decide user permissions, own queue scheduling or silently weaken TLS/SSH trust |
+| Transfer scheduler | Select eligible jobs, enforce global/per-host limits, grant leases and dispatch work | Perform blocking transfer I/O or hold database locks while waiting for workers |
+| Worker supervisor and workers | Start/monitor bounded workers; each worker owns its protocol session and file handles; report progress and safe checkpoints | Trust stale leases, share live protocol sessions, or make uncommitted progress appear authoritative |
+| Event publisher | Publish committed, authorised state changes to active PWA sessions; support reconnect snapshots | Publish secrets, unauthorised resource data or progress that has not been committed |
+| OS/deployment integration | Start/stop engine, configure service identity, state directories, health and controlled shutdown | Assume a system service has the interactive user's filesystem or credential-store access |
+| Diagnostics | Redacted structured logs, health, safe error mapping and operational counters | Log passwords, private keys, session tokens or unrestricted remote server responses |
+
+#### 2.2 Dependency direction
+
+Use inward dependencies: transport/API calls application use cases; use cases depend on domain rules and narrow interfaces; infrastructure implements persistence, secrets, filesystem, protocol and worker interfaces. Domain rules must remain testable without a running web server or live remote server.
+
+Logical flow: PWA → authenticated API/session layer → application use cases → domain rules and infrastructure interfaces. Infrastructure implementations include SQLite persistence, credential provider, filesystem service, connection manager and protocol adapters. The scheduler leases durable jobs and dispatches bounded workers. Workers communicate results to the engine; committed state changes flow through the event publisher to authenticated PWA sessions.
+
+This is a logical architecture, not a mandated process topology. API, scheduler and supervisor may initially run within one engine installation, while transfer workers remain isolated processes if Phase 1 validation supports that model.
+
+#### 2.3 Core interfaces (provisional)
+
+Define interfaces around product behaviour rather than leaking library-specific classes:
+
+- **ProtocolAdapter:** connect(connection_config, credential_handle, trust_config); list_directory(session, remote_path); stat(session, remote_path); mkdir/rename/delete; download and upload with stream, offset and progress callback; close(session). Expose explicit capabilities such as listing format, safe resume direction, atomic rename, permission operations and server-side checksum support. Unsupported operations return a typed unsupported-capability result, not an unsafe emulation.
+- **CredentialProvider:** store(owner_id, connection_id, secret_kind, secret_material) → opaque_secret_ref; resolve(owner_id, connection_id, opaque_secret_ref) → secret material (trusted engine boundary only); replace, revoke, delete and non-secret availability/status. Secret material must be short-lived in memory and excluded from serialisation, logs, events and exception text.
+- **FilesystemService:** operate on registered root_id + relative_path values, not arbitrary client-supplied absolute paths. Provide list/stat/read-stream/write-staging/create-directory/rename/delete operations with per-root permissions and safe path resolution.
+- **JobRepository / UnitOfWork:** create/retrieve jobs; claim eligible work with a lease; apply version-checked transitions; record confirmed progress and attempt outcomes; reconcile interrupted work. Keep transactions short; never hold one during network or file streaming.
+- **Worker command/result contract:** commands carry job ID, attempt ID, lease token, operation, approved endpoint/profile reference, source/destination references and safe checkpoint metadata. Results carry attempt ID, lease token, sequence/version, transition request, confirmed bytes, timestamps and a redacted typed error. Workers must not receive credentials in command-line arguments or persist them in job payloads.
+- **EventPublisher:** publish only committed changes, with monotonically increasing per-job version/sequence information so clients can discard duplicates and detect gaps.
+
+These are logical contracts, not final Python signatures. Exact types, cancellation semantics, streaming mechanics and process-IPC encoding remain design tasks.
+
+#### 2.4 Main application workflows
+
+**A. Create or edit a saved connection**
+1. PWA submits protocol, host, port, username, display name and non-secret options.
+2. API authenticates the owner, validates the request and applies connection/destination policy.
+3. If a secret is supplied, the credential service stores it in the protected provider and returns an opaque reference. Failed replacement preserves the previous working reference.
+4. Application service saves connection metadata and the opaque reference in SQLite; it never stores the secret itself.
+5. API returns the saved profile and secret-presence metadata only.
+6. Connection testing is a separately authorised action and returns a safe, redacted result.
+
+**B. Browse a local or remote directory**
+1. PWA requests a listing using a local root ID + relative path, or saved remote connection ID + remote path.
+2. API validates owner access and operation permissions.
+3. Local browsing goes through FilesystemService. Remote browsing goes through ConnectionManager and a protocol adapter, using bounded I/O execution.
+4. Results are normalised into entries: name, entry type, size when known, modified time when known, and supported metadata/capabilities.
+5. Untrusted names are treated as data; path navigation is revalidated by the engine on every request.
+
+**C. Enqueue and execute a transfer**
+1. PWA submits a transfer intent (direction, source/destination reference, conflict policy and options).
+2. API validates source/destination ownership, roots, permissions, connection status, destination policy and requested operation.
+3. Application service creates a durable job and initial attempt in a short SQLite transaction, then returns the job ID and current state.
+4. Scheduler claims eligible jobs transactionally, grants a lease and dispatches a worker command.
+5. Worker opens its own protocol session, streams data with bounded buffers/timeouts and writes to a unique staging target where supported.
+6. Worker reports confirmed progress. Engine accepts it only for the active attempt and lease; committed changes are published to authorised PWA sessions.
+7. Verification and finalisation are explicit persisted phases. Rename into the final target occurs only after configured verification/conflict rules pass.
+8. Terminal result and history are committed. Browser disconnection at any point does not cancel the engine-owned job.
+
+**D. Pause, cancel, retry and reconnect**
+- Pause/cancel are durable commands, not merely frontend flags. A worker observes them at safe I/O/checkpoint boundaries; the engine records the resulting state.
+- Retry policy distinguishes transient network/server failures from permanent authentication, certificate and host-key failures. A user retry creates a traceable new attempt or attempt link; terminal history is not silently rewritten.
+- After reconnect, the PWA fetches an authoritative snapshot, then resumes WebSocket updates from a known event/version position. If an event gap is detected, it refreshes the snapshot.
+- After engine restart, scheduler reconciliation inspects expired leases and persisted states before redispatch. Ambiguous remote side effects are held for reconciliation or marked NEEDS_ATTENTION; do not claim exactly-once execution.
+
+#### 2.5 Proposed API surface (not yet frozen)
+
+Use a versioned prefix such as /api/v1. All endpoints require an authenticated owner session except explicitly limited health/bootstrap routes. Resource IDs are opaque and ownership is checked server-side.
+
+| Area | Proposed endpoint | Purpose |
+|---|---|---|
+| Engine | GET /api/v1/engine/status | Readiness and safe capability/status information |
+| Pairing / sessions | POST /api/v1/pairing; POST /api/v1/sessions; DELETE /api/v1/sessions/current | Local pairing and session lifecycle; remote owner bootstrap separately protected |
+| Connections | GET/POST /api/v1/connections; GET/PATCH/DELETE /api/v1/connections/{id} | Manage profiles without returning secret material |
+| Connection test | POST /api/v1/connections/{id}/test | Test reachability/authentication and return redacted diagnostics |
+| Local roots | GET /api/v1/local-roots | List explicitly registered roots and permissions |
+| Files | GET /api/v1/files/local/{root_id}; GET /api/v1/files/remote/{connection_id} | Browse using validated relative paths |
+| File operations | POST /api/v1/files/operations | Explicitly authorised create/rename/delete; no arbitrary filesystem path |
+| Transfers | GET/POST /api/v1/transfers; GET /api/v1/transfers/{id} | Create and inspect durable jobs |
+| Transfer commands | POST /api/v1/transfers/{id}/pause; /resume; /cancel; /retry | Durable state-machine commands |
+| History | GET /api/v1/history/transfers; GET /api/v1/history/connections | Filtered history |
+| Settings | GET/PATCH /api/v1/settings | Owner preferences and safe engine settings |
+| Diagnostics | GET /api/v1/diagnostics/health; GET /api/v1/diagnostics/logs | Redacted health and bounded diagnostic access |
+
+This is a resource map, not a final REST specification. Before implementation, define exact methods, request/response schemas, pagination, filtering, idempotency, status codes, validation and authorisation for each operation. Do not expose arbitrary log files or filesystem paths through diagnostics.
+
+**Common error envelope (provisional):** stable machine-readable code, safe human-readable message, optional field-level details, correlation/request ID and retryability classification. Never include stack traces, credentials, private paths or raw untrusted server text in user-facing errors.
+
+**Idempotency:** Mutating operations that may be retried after network loss (notably transfer creation and commands) need explicit idempotency semantics. A reconnect/retry must not accidentally create duplicate transfers or apply a stale command twice.
+
+#### 2.6 WebSocket event contract (provisional)
+
+Proposed authenticated endpoint: /api/v1/events. Authentication must use the approved same-origin session mechanism; do not place access tokens in query strings.
+
+Event envelope: event_id, type, occurred_at (UTC), resource_id, resource_version and an allow-listed non-secret payload.
+
+Initial event types: engine.status, connection.status, transfer.created, transfer.state_changed, transfer.progress, transfer.completed, transfer.failed and diagnostic.notice.
+
+Rules:
+- Authorise every subscription and event against the active owner/session.
+- Publish only after the corresponding database transaction commits.
+- Progress events may be coalesced/throttled; durable state changes must remain recoverable from the authoritative snapshot.
+- On reconnect, obtain a fresh snapshot and event cursor; if replay is unavailable or a version gap is detected, refresh affected resources.
+- Expired/revoked sessions close the socket. Heartbeats detect dead connections but do not substitute for session revalidation.
+- Never include credentials, provider-internal secret references, private key data or unrestricted remote listings in general engine events.
+
+#### 2.7 Data ownership and transaction boundaries
+
+Keep the existing proposed entities, with these relationships and rules:
+
+- One engine deployment has one owner in v1.0. Owner ID is derived from the authenticated session, not trusted from request bodies.
+- A connection belongs to the owner and stores only non-secret configuration plus an opaque credential reference.
+- A transfer job belongs to the owner and references its source/destination, connection, current attempt and state/version.
+- A transfer attempt records one execution attempt, worker lease history, start/end, confirmed progress, verification/finalisation outcome and redacted failure.
+- History is derived from durable job/attempt/connection events with agreed retention; deletion must not break active-job recovery.
+- Settings are owner-scoped unless explicitly classified as engine deployment configuration.
+- Sessions store only token hashes and lifecycle metadata. Secret-store records are separate from SQLite.
+- Use foreign keys and constraints. State transition + version + audit metadata commit atomically. Worker progress is version/lease checked.
+- Do not introduce a separate event-sourcing platform or message broker for v1 without measured need. SQLite plus transactional records/outbox-style publication is the simpler candidate; exact event durability/replay remains open.
+
+#### 2.8 Security and failure invariants
+
+1. Every API operation checks session, owner and resource-level authorisation.
+2. Every filesystem operation is constrained to registered roots and safe relative paths; canonicalisation alone is insufficient against symlink races.
+3. Every outbound connection is subject to destination/IP policy, DNS rebinding protections and protocol-specific trust validation.
+4. FTPS validates certificates and encrypts the data channel; SFTP rejects unknown/changed host keys unless the user explicitly completes a secure trust workflow.
+5. Secrets are resolved only inside trusted engine code, never sent to the PWA or worker command-line arguments, and are redacted from observability.
+6. A worker can update a job only with its current attempt and lease; stale worker messages are rejected.
+7. No network or file streaming occurs inside a SQLite transaction or API event loop.
+8. Browser closure does not cancel a transfer; engine shutdown checkpoints and reconciles work.
+9. A transfer is not marked complete until verification/finalisation rules pass.
+10. When outcome is ambiguous after a crash, preserve data and surface a recoverable attention state rather than guessing.
+11. Remote-mode filesystem access is limited to roots configured on the remote engine; it does not imply access to the connecting phone/desktop filesystem.
+12. Local-mode engine identity and OS permissions must be tested on each target OS before selecting service installation defaults.
+
+#### 2.9 Decisions deliberately left open
+
+| Decision | Current design position | Evidence needed before lock-in |
+|---|---|---|
+| API framework and async model | FastAPI remains a candidate; application/domain boundaries are framework-independent | Phase 1 local PoC execution, load and blocking-I/O tests |
+| Worker process topology and IPC | Bounded isolated workers are leading proposal | Pause/cancel, kill/restart, throughput, memory and lease-recovery tests |
+| Protocol adapter signatures | Capability-based common contract proposed | Independent FTP/FTPS/SFTP server matrix and resume evidence |
+| WebSocket replay | Snapshot-first reconnect; durable event cursor/outbox still to decide | UX needs and crash/reconnect tests |
+| Local engine origin and service identity | Same-origin loopback; per-user desktop process is leading option | Browser matrix and Windows/macOS/Linux identity tests |
+| API authentication transport | Same-origin secure cookie preferred; localhost cookie details remain open | Browser PoC and CSRF/session tests |
+| SQLite event publication | Transactional state plus simple outbox-style publication is candidate | Atomicity/recovery tests; avoid unnecessary broker |
+| Remote filesystem roots | Explicit registered roots, least privilege | Operator setup and traversal/symlink security tests |
+| API schema/versioning | Versioned /api/v1 proposal | Complete workflow review and error/idempotency contract |
+| Local and remote packaging | Separate platform launch/service integration around shared engine core | OS identity, upgrade and clean-install prototypes |
+
+#### 2.10 Phase 2 acceptance criteria
+
+Phase 2 is not complete until:
+- Every engine component has one clear owner and documented dependency direction.
+- Create-connection, browse, transfer, pause/cancel/retry, reconnect and restart workflows are specified end to end.
+- API request/response/error schemas and idempotency rules are defined for all v1.0 workflows.
+- WebSocket authentication, event ownership, versioning, reconnect and gap recovery are defined.
+- Protocol, credential, filesystem, persistence and worker interfaces have explicit inputs, outputs, error categories and cancellation behaviour.
+- Data ownership, transaction boundaries and recovery responsibilities are unambiguous.
+- Threat model controls map to specific enforcing components and test cases.
+- Open decisions are recorded with evidence required; no Phase 1 candidate is silently promoted to confirmed.
+- The design is reviewed for scope and complexity before Phase 3 UX and Phase 4 implementation foundation.
+
+**Current limitation:** This is a first architecture baseline. Exact schemas, edge-case sequence diagrams, worker IPC format, pagination/filter semantics and complete error catalogue remain to be specified. No production API, database schema or engine component has been implemented or tested by this design update.
+
 ## Phase 3 — UX and visual design
 
 **Goal:** Approve the interface before full implementation.
@@ -1378,7 +1560,7 @@ Transfer-IQ/
 |---|---|---|
 | 0 | Product research and requirements | IN PROGRESS |
 | 1 | Technical research and feasibility | RESEARCHING |
-| 2 | System architecture and API contracts | NOT STARTED |
+| 2 | System architecture and API contracts | IN PROGRESS |
 | 3 | UX and visual design | NOT STARTED |
 | 4 | Repository and development foundation | NOT STARTED |
 | 5 | Backend engine foundation | NOT STARTED |
@@ -1390,6 +1572,20 @@ Transfer-IQ/
 | 11 | Diagnostics and advanced functionality | NOT STARTED |
 | 12 | QA and security validation | NOT STARTED |
 | 13 | Deployment and release | NOT STARTED |
+
+## Current task status — Phase 2
+
+| Task | Work | Status | Evidence / next action |
+|---|---|---|---|
+| P2.1 | Component responsibilities and dependency boundaries | IN PROGRESS | Initial component ownership/dependency map documented; review against real workflows |
+| P2.2 | Common protocol adapter contract | IN PROGRESS | Capability-based logical interface drafted; refine after independent server interoperability evidence |
+| P2.3 | HTTP API routes, schemas and error contract | IN PROGRESS | Versioned route map and common error envelope proposed; exact schemas, status codes and idempotency still to define |
+| P2.4 | WebSocket events and reconnect contract | IN PROGRESS | Authenticated event envelope, committed-event rule and snapshot-first recovery drafted; replay mechanism remains open |
+| P2.5 | Data model and entity relationships | IN PROGRESS | Ownership, references, attempts and transaction boundaries clarified; exact schema/migrations remain open |
+| P2.6 | Transfer state machine and legal transitions | RESEARCHING | Formal Phase 1 state/recovery contract exists; integrate with API commands and worker contract |
+| P2.7 | Local and remote trust boundaries | RESEARCHING | Phase 1 architecture/security research incorporated; validate with browser and deployment tests |
+| P2.8 | Threat model and component-level controls | IN PROGRESS | Security invariants mapped to enforcing components; build traceability to security test cases |
+| P2.9 | Architecture simplicity and migration review | NOT STARTED | Review broker/event sourcing, process topology and future extension costs before Phase 2 approval |
 
 ## Current task status — Phase 1
 
