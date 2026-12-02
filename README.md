@@ -1771,7 +1771,8 @@ CREATE TABLE connection_profiles (
     updated_at          INTEGER NOT NULL CHECK (updated_at >= created_at),
     version             INTEGER NOT NULL DEFAULT 1 CHECK (version > 0),
     deleted_at          INTEGER,
-    CHECK (deleted_at IS NULL OR deleted_at >= created_at)
+    CHECK (deleted_at IS NULL OR deleted_at >= created_at),
+    UNIQUE(owner_id, connection_id)
 );
 CREATE INDEX idx_connections_owner_updated
     ON connection_profiles(owner_id, deleted_at, updated_at DESC);
@@ -1790,7 +1791,8 @@ CREATE TABLE filesystem_roots (
     version             INTEGER NOT NULL DEFAULT 1 CHECK (version > 0),
     disabled_at         INTEGER,
     CHECK (disabled_at IS NULL OR disabled_at >= created_at),
-    UNIQUE(owner_id, display_name)
+    UNIQUE(owner_id, display_name),
+    UNIQUE(owner_id, root_id)
 );
 CREATE INDEX idx_roots_owner_enabled
     ON filesystem_roots(owner_id, disabled_at);
@@ -1823,6 +1825,7 @@ CREATE TABLE transfer_jobs (
     updated_at          INTEGER NOT NULL CHECK (updated_at >= created_at),
     completed_at        INTEGER,
     deleted_at          INTEGER,
+    UNIQUE(owner_id, job_id),
     CHECK (
         (source_kind = 'local' AND source_root_id IS NOT NULL AND source_connection_id IS NULL)
         OR
@@ -1843,7 +1846,15 @@ CREATE TABLE transfer_jobs (
     CHECK (deleted_at IS NULL OR deleted_at >= created_at),
     FOREIGN KEY (job_id, current_attempt_id)
         REFERENCES transfer_attempts(job_id, attempt_id)
-        DEFERRABLE INITIALLY DEFERRED
+        DEFERRABLE INITIALLY DEFERRED,
+    FOREIGN KEY (owner_id, source_root_id)
+        REFERENCES filesystem_roots(owner_id, root_id) ON DELETE RESTRICT,
+    FOREIGN KEY (owner_id, destination_root_id)
+        REFERENCES filesystem_roots(owner_id, root_id) ON DELETE RESTRICT,
+    FOREIGN KEY (owner_id, source_connection_id)
+        REFERENCES connection_profiles(owner_id, connection_id) ON DELETE RESTRICT,
+    FOREIGN KEY (owner_id, destination_connection_id)
+        REFERENCES connection_profiles(owner_id, connection_id) ON DELETE RESTRICT
 );
 CREATE INDEX idx_jobs_owner_state_updated
     ON transfer_jobs(owner_id, state, updated_at DESC);
@@ -1899,6 +1910,9 @@ CREATE TABLE worker_leases (
     revoked_at          INTEGER,
     release_reason      TEXT,
     UNIQUE(job_id, generation),
+    UNIQUE(lease_id, job_id, attempt_id),
+    FOREIGN KEY (job_id, attempt_id)
+        REFERENCES transfer_attempts(job_id, attempt_id) ON DELETE RESTRICT,
     CHECK (last_heartbeat_at IS NULL OR last_heartbeat_at >= issued_at),
     CHECK (released_at IS NULL OR released_at >= issued_at),
     CHECK (revoked_at IS NULL OR revoked_at >= issued_at)
@@ -1924,7 +1938,11 @@ CREATE TABLE transfer_checkpoints (
                             (json_valid(staging_identity_json) AND json_type(staging_identity_json) = 'object')),
     resume_capability   TEXT NOT NULL CHECK (resume_capability IN ('none', 'protocol_offset', 'verified_staging')),
     created_at          INTEGER NOT NULL CHECK (created_at > 0),
-    UNIQUE(attempt_id, sequence)
+    UNIQUE(attempt_id, sequence),
+    FOREIGN KEY (job_id, attempt_id)
+        REFERENCES transfer_attempts(job_id, attempt_id) ON DELETE RESTRICT,
+    FOREIGN KEY (lease_id, job_id, attempt_id)
+        REFERENCES worker_leases(lease_id, job_id, attempt_id) ON DELETE RESTRICT
 );
 CREATE INDEX idx_checkpoints_latest
     ON transfer_checkpoints(attempt_id, sequence DESC);
@@ -1946,6 +1964,8 @@ CREATE TABLE job_commands (
     result_code         TEXT,
     result_detail_redacted TEXT,
     UNIQUE(owner_id, command_type, idempotency_key),
+    FOREIGN KEY (owner_id, job_id)
+        REFERENCES transfer_jobs(owner_id, job_id) ON DELETE RESTRICT,
     CHECK (acknowledged_at IS NULL OR acknowledged_at >= requested_at)
 );
 CREATE INDEX idx_commands_job_requested
@@ -1961,7 +1981,9 @@ CREATE TABLE job_events (
     payload_json        TEXT NOT NULL
                         CHECK (json_valid(payload_json) AND json_type(payload_json) = 'object'),
     created_at          INTEGER NOT NULL CHECK (created_at > 0),
-    UNIQUE(job_id, sequence)
+    UNIQUE(job_id, sequence),
+    FOREIGN KEY (job_id, attempt_id)
+        REFERENCES transfer_attempts(job_id, attempt_id) ON DELETE RESTRICT
 );
 CREATE INDEX idx_events_created
     ON job_events(created_at, event_id);
@@ -2031,9 +2053,9 @@ CREATE TABLE engine_settings (
 The DDL is intentionally strict but does not replace application-level authorisation or path validation. Before the migration is frozen, resolve these items:
 
 - **Circular job/attempt reference:** jobs reference their current attempt and attempts reference their job. The composite deferred foreign key makes the relationship job-specific, but migration tests must prove SQLite accepts the forward reference and deferred insert/update sequence. Alternative: remove `current_attempt_id` and query the latest attempt by attempt number if the extra pointer is not worth the complexity.
-- **Owner consistency:** SQLite foreign keys above prove referenced IDs exist, not that a connection/root belongs to the same owner as its job. Add composite unique keys and composite foreign keys (owner ID plus resource ID), or enforce the ownership match in one repository transaction with tests. Prefer composite constraints for security-critical references.
-- **Lease consistency:** add a composite FK tying lease job ID and attempt ID to the same attempt; similarly tie checkpoint job/attempt/lease together. A mismatched attempt must never be accepted.
-- **Command consistency:** enforce that command owner matches job owner using a composite FK or repository-level check.
+- **Owner consistency:** the DDL now includes composite unique keys and foreign keys tying each job's local roots and remote connection profiles to the same owner. Repository queries must still include owner ID; database constraints supplement, not replace, authorisation.
+- **Lease consistency:** the DDL ties each lease to the matching job/attempt pair and each checkpoint to the matching job/attempt/lease triple. Migration tests must prove SQLite accepts the composite references.
+- **Command consistency:** the DDL ties each command's owner and job through a composite foreign key. Event attempt references are also constrained to the same job.
 - **Path validation:** application validates root-relative paths and forbids traversal, NUL, separators in path segments and unsafe symlink resolution. SQL only rejects empty paths.
 - **Protocol-specific settings:** validate options against protocol and authentication method in typed application schemas before storing JSON.
 - **Credential references:** provider writes and SQLite commits need a compensating-action workflow and periodic orphan reconciliation.
@@ -2077,7 +2099,7 @@ The sequence is provisional. Prefer correcting the initial migration before firs
 - Test rollback after deliberate migration failure and confirm the migration ledger is unchanged.
 - Test backup/restore with WAL activity, then validate schema, integrity, leases and recovery reconciliation.
 
-**Important:** This SQL is not yet safe to call implementation-ready until the owner-scoped and composite job/attempt/lease/checkpoint constraints above are resolved in the final DDL. No SQL migration has been executed or tested by this design update.
+**Important:** Owner-scoped resource, command and job/attempt/lease/checkpoint relationships are now represented by composite constraints in the proposed DDL. The SQL remains a proposal until executed against the minimum supported SQLite version and validated by migration, concurrency and failure-injection tests. No SQL migration has been executed or tested by this design update.
 
 #### 2.8 Security and failure invariants
 
