@@ -2376,7 +2376,7 @@ The sequence is provisional. Prefer correcting the initial migration before firs
 - Execute migration 0001 against an empty database using the minimum supported SQLite version.
 - Verify every table and index is created and all required PRAGMAs are enabled on every connection.
 - Attempt invalid protocol, state, direction, conflict policy, negative byte count, invalid JSON and inconsistent local/remote endpoint inserts; each must fail.
-- Attempt cross-owner root/connection references and mismatched job/attempt/lease/checkpoint references; each must fail after composite constraints are finalised.
+- Attempt cross-owner root/connection references and mismatched job/attempt/lease/checkpoint references; each must fail after composite constraints are finalised. The executable baseline check also creates two owner-scoped transfer fixtures and proves that a canonical event cannot be attached to another owner's job, an attempt cannot be attached to the wrong job, and a second active lease is rejected.
 - Verify only one active lease per job; released/revoked leases permit a later generation while historical rows remain.
 - Verify deferred current-attempt reference during job/attempt creation and update.
 - Verify duplicate attempt number, checkpoint sequence, event sequence, idempotency key and token hash are rejected.
@@ -2385,7 +2385,7 @@ The sequence is provisional. Prefer correcting the initial migration before firs
 - Test rollback after deliberate migration failure and confirm the migration ledger is unchanged.
 - Test backup/restore with WAL activity, then validate schema, integrity, leases and recovery reconciliation.
 
-**Important:** Owner-scoped resource, command and job/attempt/lease/checkpoint relationships are now represented by composite constraints in the proposed DDL. The SQL remains a proposal until executed against the minimum supported SQLite version and validated by migration, concurrency and failure-injection tests. No SQL migration has been executed or tested by this design update.
+**Important:** Owner-scoped resource, command and job/attempt/lease/checkpoint relationships are now represented by composite constraints in the proposed DDL. The migration is still a design artefact rather than an applied production database migration. GitHub Actions execute the DDL in isolated in-memory SQLite and now exercise owner-scoped transfer fixtures, deferred job/attempt references, cross-owner event rejection, lease consistency and restrictive deletion. These checks validate schema mechanics, not production migration orchestration or runtime security.
 
 #### 2.8 Security and failure invariants
 
