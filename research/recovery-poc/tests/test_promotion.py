@@ -620,3 +620,14 @@ def test_database_store_root_symlink_is_rejected(tmp_path: Path) -> None:
     _make_symlink_or_skip(real_root, alias_root, directory=True)
     with pytest.raises(PromotionError, match="real directory"):
         active_database(alias_root)
+
+
+@pytest.mark.skipif(os.name == "nt" or not hasattr(os, "mkfifo"), reason="POSIX FIFO test")
+def test_recovery_metadata_reader_rejects_fifo_without_blocking(tmp_path: Path) -> None:
+    from promotion import _read_metadata_json
+
+    root = tmp_path / "store"
+    root.mkdir()
+    os.mkfifo(root / "active.json")
+    with pytest.raises(PromotionError, match="missing or invalid"):
+        _read_metadata_json(root, "active.json", "active database pointer")
