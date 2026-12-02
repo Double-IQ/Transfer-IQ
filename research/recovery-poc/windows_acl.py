@@ -26,7 +26,9 @@ def secure_engine_directory(path: str | Path, principal_sid: str) -> None:
     """Create/apply a protected DACL for SYSTEM, Administrators and engine SID."""
     ctypes, wintypes, advapi, kernel = _windows_security_api()
     target = Path(path)
-    target.mkdir(parents=True, exist_ok=True)
+    # Provision only a new, empty engine root. Reusing an existing directory
+    # could leave pre-existing descendants with broader inherited ACLs.
+    target.mkdir(parents=False, exist_ok=False)
 
     convert_sddl = advapi.ConvertStringSecurityDescriptorToSecurityDescriptorW
     convert_sddl.argtypes = (wintypes.LPCWSTR, wintypes.DWORD,
