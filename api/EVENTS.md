@@ -34,7 +34,7 @@ Every JSON text message from the server has this envelope:
 
 A resource object contains resource_type, resource_id and resource_version. Resource versions are monotonic within that resource. The server must not expose owner IDs, filesystem absolute paths, credential references, passwords, private keys, passphrases, session tokens, raw stack traces or unbounded server-controlled text.
 
-Durable event cursors are opaque, owner-scoped and ordered. The engine must allocate a durable cursor in the same database transaction as the state change and durable event record. A durable event is publishable only after commit. Cursor ordering must remain valid across engine restarts and must not depend solely on wall-clock timestamps.
+Durable event cursors are opaque, owner-scoped and ordered. The cursor encodes the committed stream_sequence and includes an HMAC over the owner scope and sequence using an engine-held signing key; clients cannot alter a cursor to skip events or replay another owner's stream. The engine must allocate a durable cursor in the same database transaction as the state change and durable event record. A durable event is publishable only after commit. Cursor ordering must remain valid across engine restarts and must not depend solely on wall-clock timestamps. If the signing key is rotated or lost, old cursors are rejected and clients perform a full snapshot resynchronization.
 
 Ephemeral progress events have no durable cursor, may be coalesced or dropped under backpressure, and are never used to advance the client's durable resume position.
 
