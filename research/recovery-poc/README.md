@@ -73,3 +73,6 @@ A deterministic checkpoint-entry hook now supports a subprocess test that kills 
 
 
 The active-pointer parser now also requires an exact two-field JSON object (`version` and `sha256`) and validates the version and digest before resolving a database path. Regression cases cover non-object JSON, missing/extra fields and malformed digests. The implementation and tests are committed; the cross-platform CI run has not yet been observed.
+
+
+The latest path-validation increment rejects symlinked candidate database inputs and constructs SQLite read-only URIs from resolved, URI-encoded filesystem paths. This covers filenames and parent directories containing characters such as spaces, `#`, `?` and `%`. Regression tests were committed; GitHub Actions has not yet produced a run for these commits, so cross-platform verification remains pending.
