@@ -3229,3 +3229,8 @@ Added research/remote-file-operations.md defining the common durable operation l
 ## Transfer queue and job controls
 
 Added `research/transfer-queue-and-job-controls.md` defining the PWA's engine-authoritative queue model, durable job states, versioned/idempotent controls, pause/resume/cancel/retry semantics, honest progress and ETA reporting, batch aggregation, restart reconciliation, accessibility and TQ-01–TQ-18 acceptance tests. This remains a research/design contract; no production queue UI or runtime job controller is claimed.
+
+
+## Transfer integrity and verification
+
+Added `research/transfer-integrity-and-verification.md` defining SHA-256 verification levels, bounded-memory hashing, source identity checks, chunk acknowledgement integrity, protocol checksum limitations, optional remote read-back, safe finalisation, mismatch handling and IV-01–IV-16 acceptance tests. This is a design contract only; no production integrity subsystem is claimed.
