@@ -177,3 +177,44 @@ promotion.promote_database(root, "db-two", candidate)
 
     recovered = recover_interrupted_promotion(root)
     assert marker(recovered) == expected_marker
+
+
+def test_recovery_removes_orphan_staging_without_touching_live_database(tmp_path: Path) -> None:
+    root = tmp_path / "store"
+    first = tmp_path / "first.sqlite"
+    make_database(first, "old")
+    promote_database(root, "db-one", first)
+
+    # Represents a process killed while copying a candidate, before the
+    # candidate directory was verified or made eligible for pointer swap.
+    orphan = root / ".staging-interrupted"
+    orphan.mkdir()
+    (orphan / "database.sqlite").write_bytes(b"partial sqlite bytes")
+
+    recovered = recover_interrupted_promotion(root)
+    assert marker(recovered) == "old"
+    assert not orphan.exists()
+    assert active_database(root) == recovered
+
+
+def test_invalid_journal_digest_fails_closed(tmp_path: Path) -> None:
+    root = tmp_path / "store"
+    first = tmp_path / "first.sqlite"
+    make_database(first, "old")
+    promote_database(root, "db-one", first)
+    (root / "restore-journal.json").write_text(
+        json.dumps({"version": "db-two", "sha256": "z" * 64, "phase": "SWAP_STARTED"})
+    )
+
+    with pytest.raises(PromotionError, match="journal is invalid"):
+        recover_interrupted_promotion(root)
+
+
+@pytest.mark.parametrize("version", ["db-", "db-../escape", "db-..\\\\escape"])
+def test_invalid_version_identifiers_are_rejected(
+    tmp_path: Path, version: str
+) -> None:
+    candidate = tmp_path / "candidate.sqlite"
+    make_database(candidate, "candidate")
+    with pytest.raises(PromotionError, match="invalid version"):
+        promote_database(tmp_path / "store", version, candidate)
