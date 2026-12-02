@@ -3107,3 +3107,7 @@ The recovery PoC now includes expanded journal-restart tests: repeated recovery 
 
 
 The recovery PoC now tests abrupt coordinator termination while a WAL TRUNCATE checkpoint is blocked by an outstanding reader snapshot. It verifies old-generation preservation, committed-data recovery, no independent WAL/SHM deletion, engine-lock release, and successful retry after the reader closes. The test is committed and CI is pending; this does not prove hard power-loss durability. Phase 1 remains NOT PASSED.
+
+
+
+The latest recovery-PoC increment hardens SQLite path handling: read-only validation now builds a URI-encoded file URI from the resolved path, so valid paths containing `#`, `?` or `%` are handled correctly, and symlinked candidate database inputs are rejected. Regression tests and the PoC notes are committed (implementation `461cb6e`, tests `4522eb3`, PoC notes `c7c35bc`). GitHub Actions has not triggered runs for these commits, so this increment is **committed but not cross-platform verified**. The Phase 1 gate remains NOT PASSED; no production recovery strategy is approved.
