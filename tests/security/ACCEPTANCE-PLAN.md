@@ -242,3 +242,6 @@ The implementation must preserve the following ownership boundaries. These assig
 
 
 **WAL crash during an active transaction:** A subprocess test now kills a worker with an uncommitted write transaction open in WAL mode, after a prior transaction committed. Restart validation must preserve the committed row and discard the uncommitted row. The test observes both WAL and SHM sidecars before termination and relies on SQLite—not application-side individual unlink operations—to recover/manage them. This is process-crash evidence, not internal checkpoint-instruction or hard power-loss evidence; CI is pending.
+
+
+**Restore journal restart/idempotency:** The PoC now exercises repeated recovery after candidate publication, before pointer swap, and after pointer swap. It verifies recovery is stable across repeated restarts, removes only a candidate identified by a valid CANDIDATE_VERIFIED/SWAP_STARTED journal while the old pointer remains active, and fails closed for malformed or unknown journal states, extra fields, and changed candidate bytes. These are deterministic process/restart tests; platform CI is pending.
