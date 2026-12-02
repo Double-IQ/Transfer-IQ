@@ -276,3 +276,22 @@ promotion.promote_database(root, "db-two", candidate)
     recovered = recover_interrupted_promotion(root)
     assert marker(recovered) == "old"
     assert not list(root.glob(".staging-*"))
+
+
+def test_interruption_after_version_publish_discards_unactivated_candidate(
+    tmp_path: Path,
+) -> None:
+    root = tmp_path / "store"
+    first = tmp_path / "first.sqlite"
+    second = tmp_path / "second.sqlite"
+    make_database(first, "old")
+    make_database(second, "new")
+    promote_database(root, "db-one", first)
+
+    with pytest.raises(RuntimeError, match="after version directory"):
+        promote_database(root, "db-two", second, interrupt_at="after_version_publish")
+
+    assert (root / "db-two" / "database.sqlite").exists()
+    recovered = recover_interrupted_promotion(root)
+    assert marker(recovered) == "old"
+    assert not (root / "db-two").exists()
