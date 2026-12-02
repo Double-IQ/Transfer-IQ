@@ -199,3 +199,54 @@ connection.close()
         if worker.poll() is None:
             worker.kill()
             worker.wait(timeout=10)
+
+
+def test_killed_worker_leaves_recoverable_wal_and_restore_does_not_delete_sidecars(tmp_path: Path) -> None:
+    import subprocess
+    root, old_source, new_source = tmp_path / "store", tmp_path / "old.sqlite", tmp_path / "new.sqlite"
+    make_db(old_source, "old")
+    make_db(new_source, "new")
+    promote_database(root, "db-old", old_source)
+    old_path = active_database(root)
+    ready = tmp_path / "wal-ready"
+    worker_code = """
+import sqlite3, sys, time
+from pathlib import Path
+database, ready = map(Path, sys.argv[1:3])
+connection = sqlite3.connect(database)
+connection.execute("PRAGMA journal_mode=WAL")
+connection.execute("PRAGMA wal_autocheckpoint=0")
+connection.execute("INSERT INTO marker VALUES (?)", ("committed-before-crash",))
+connection.commit()
+assert Path(str(database) + "-wal").exists()
+ready.write_text("committed", encoding="utf-8")
+while True:
+    time.sleep(1)
+"""
+    worker = subprocess.Popen(
+        [sys.executable, "-c", worker_code, str(old_path), str(ready)],
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+    )
+    try:
+        _wait_for_file(ready, worker)
+        wal_path = Path(str(old_path) + "-wal")
+        assert wal_path.exists() and wal_path.stat().st_size > 0
+        worker.kill()
+        worker.wait(timeout=10)
+        assert wal_path.exists()
+        recovered = recover_interrupted_promotion(root)
+        assert recovered == old_path
+        with sqlite3.connect(recovered) as connection:
+            values = {row[0] for row in connection.execute("SELECT value FROM marker")}
+        assert "old" in values
+        assert "committed-before-crash" in values
+        promote_database(root, "db-new", new_source)
+        assert read_marker(active_database(root)) == "new"
+    finally:
+        if worker.poll() is None:
+            worker.kill()
+            worker.wait(timeout=10)
+        if worker.stdout:
+            worker.stdout.close()
+        if worker.stderr:
+            worker.stderr.close()
