@@ -10,8 +10,9 @@ info:
     protocol policy, credentials and worker execution.
   license:
     name: Proprietary
+    identifier: LicenseRef-Proprietary
 servers:
-  - url: https://localhost:8765/api/v1
+  - url: https://127.0.0.1:8765/api/v1
     description: Proposed desktop-local secure loopback origin; the engine must provision and trust its local TLS certificate before authentication is enabled.
   - url: https://engine.example.invalid/api/v1
     description: Placeholder for a remotely hosted engine. Replace before deployment.
@@ -800,6 +801,7 @@ paths:
           in: query
           schema: { type: string, enum: [live, ready], default: live }
       responses:
+        '400': { $ref: '#/components/responses/ValidationError' }
         '200': { description: Minimal liveness/readiness status. }
         '503': { description: Not ready; only stable component codes are exposed. }
   /engine/status:
@@ -1013,11 +1015,6 @@ components:
         application/json:
           schema: { $ref: '#/components/schemas/ErrorResponse' }
   schemas:
-    RequestMeta:
-      type: object
-      properties:
-        request_id: { type: string }
-      required: [request_id]
     ResponseMeta:
       type: object
       properties:
