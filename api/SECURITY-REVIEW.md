@@ -2,7 +2,7 @@
 
 **Review date:** 2026-12-02  
 **Scope:** Design review of `api/openapi.yaml`; no server implementation exists.  
-**Status:** Review findings recorded; contract is not yet frozen.
+**Status:** Initial high- and medium-priority design findings have draft resolutions in the current OpenAPI contract. Runtime enforcement and acceptance tests remain outstanding; the contract is not yet frozen.
 
 ## Validation baseline
 
@@ -10,7 +10,7 @@
 - A separate Redocly CLI semantic lint step has been added to CI. Its result is tracked by the workflow run for the current commit.
 - Structural validation does not prove authorisation, runtime behaviour, protocol safety or conformance.
 
-## Findings requiring resolution
+## Initial findings and current disposition (2026-12-02)
 
 ### SEC-API-01 — Password-change response does not describe session rotation
 **Severity:** High  
@@ -87,6 +87,25 @@ The headers and version fields are present, but the OpenAPI descriptions do not 
 The proposed local server uses plain HTTP on loopback while remote mode uses HTTPS. A blanket `Secure` cookie attribute may not behave consistently across supported browsers for the local origin. The API must not weaken remote cookie security to accommodate local mode.
 
 **Required change:** Define and test separate local and remote cookie profiles, including Secure, HttpOnly, SameSite, Path, expiry, host-only scope and browser behaviour. Prefer a secure local origin strategy where feasible; never fall back to exposing tokens to JavaScript.
+
+## Medium-priority API consistency resolution record (2026-12-02)
+
+The four medium-priority findings now have explicit draft contract decisions. These changes are design-level only and still require server implementation and automated tests.
+
+| Finding | Draft resolution | Contract location |
+|---|---|---|
+| API-SEM-02 — asynchronous operation polling | Added common owner-scoped `GET /operations/{operation_id}` for connection tests, filesystem operations and diagnostic bundles. All corresponding `202` responses return a required `Location` header pointing to this resource. Older file/diagnostic polling routes remain deprecated compatibility aliases. | `/operations/{operation_id}`; relevant `202` responses |
+| API-SEM-03 — error response coverage | Every protected operation now documents `401` and `403`; public first-owner setup/login and health endpoints retain their relevant public failure responses. Domain-specific `404`, `409`, `412`, `422`, `429`, `502`, `503` and `410` responses remain attached where applicable. | Route-level response matrix |
+| API-SEM-04 — idempotency and concurrency | Defined 128-bit minimum random key entropy, owner/method/route scope, 24-hour minimum retention, request fingerprinting, in-flight duplicate joining, exact replay and `409 IDEMPOTENCY_KEY_REUSED` on payload mismatch. Strong ETags and `If-Match` protect versioned resources; stale validators return `412`, omitted required preconditions return `428`. Transfer commands use `expected_state_version` and a domain `409`. | `idempotencyKey`, `IfMatch`, ETag headers, transfer command schema |
+| API-SEM-05 — local/remote cookie transport | Both modes now use a single strict cookie profile: `__Host-tq_session`, HttpOnly, Secure, SameSite=Strict, Path=/, no Domain. Remote mode requires valid HTTPS; desktop-local mode requires a trusted HTTPS loopback origin and trusted engine certificate. Plain HTTP loopback is not an authentication downgrade path. | `SessionCookie`, `sessionCookie`, local server definition |
+
+### Remaining consistency and implementation checks
+
+- Validate every `Location` header resolves to the generic operation resource and that owner scoping prevents cross-owner polling.
+- Test idempotency under concurrent requests, process restart, expiry, same-key/different-payload reuse, and replay of asynchronous `Location` headers. Ensure credential request fingerprints use keyed digests and never retain plaintext secrets.
+- Test strong ETag generation and conditional updates for connection profiles, filesystem roots and settings. Confirm `412` means stale validator and `428` means missing required validator; no mutation may occur on either.
+- Verify the `__Host-` cookie attributes in all supported browsers on remote HTTPS and the chosen trusted local HTTPS origin. No bearer token may be exposed to JavaScript or downgraded to plain HTTP.
+- Confirm every protected operation has the common `401`/`403` envelopes and route-specific errors remain accurate rather than mechanically adding unrelated statuses.
 
 ## High-priority finding resolution record (2026-12-02)
 
