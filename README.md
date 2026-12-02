@@ -2371,6 +2371,78 @@ The DDL is intentionally strict but does not replace application-level authorisa
 9. Never run destructive downgrade scripts automatically. Recovery is restore-from-verified-backup followed by a compatible engine version; forward corrective migrations are preferred.
 10. Start authenticated API functionality only after schema validation. Start scheduler/workers only after application startup checks and interrupted-job/lease reconciliation complete.
 
+##### 3A. Migration, backup and recovery component boundaries
+
+**Status:** Proposed implementation contract; no runtime component exists yet. The following boundaries are deliberately narrow so database migration, filesystem promotion, credential recovery and worker startup cannot independently make conflicting decisions.
+
+| Component | Sole responsibility | Must not do |
+|---|---|---|
+| `MigrationManifest` | Load the engine-shipped ordered manifest; validate positive contiguous versions, exact allowlisted filenames, UTF-8/LF policy and SHA-256 of exact shipped bytes | Discover and execute arbitrary files from a writable directory; rewrite historical migrations |
+| `MigrationLock` | Exclude competing engine processes during migration or restore; expose owner/process identity and bounded acquisition timeout | Reclaim a lock merely because its timestamp is old |
+| `DatabaseConnectionFactory` | Create configured connections with foreign keys, busy timeout, row factory and verified journal/synchronous policy | Share a connection across threads/processes or assume connection-local PRAGMAs persist |
+| `MigrationRunner` | Bootstrap an empty database, compare ledger to manifest, apply one migration per transaction, verify postconditions | Start workers, perform restore swaps or silently repair ledger mismatches |
+| `BackupCoordinator` | Create, validate, encrypt/verify, manifest and promote database backups; coordinate retention | Delete the last verified backup or include secrets/tokens in manifests |
+| `RestoreCoordinator` | Quiesce engine activity, stage and verify candidate database, perform controlled promotion, invalidate stale authority and coordinate reconciliation | Promote an unverified candidate or independently restart workers |
+| `StartupOrchestrator` | Enforce startup dependency order and publish readiness state | Mark ready based only on process liveness or a successful TCP bind |
+| `WorkerSupervisor` | Stop/start workers and enforce new lease generations after recovery | Permit pre-restore worker leases or messages to regain authority |
+
+**Manifest and migration execution**
+- The manifest is packaged as immutable application data and contains only version, exact filename and expected digest. Resolve filenames beneath the packaged migration directory; reject separators, traversal, symlinks escaping that directory, duplicate names/versions and unlisted files.
+- Hash the exact bytes that will be executed. The release/build process verifies UTF-8 without BOM and LF line endings; runtime must not silently normalise bytes before hashing.
+- A migration is one explicit transaction containing its DDL and ledger insert. Do not use a convenience script-execution API if it implicitly commits between statements; use a transaction-aware statement execution strategy verified against SQLite's DDL behaviour.
+- Existing ledger mismatch, unsupported SQLite, failed postcondition, integrity error or foreign-key error is a hard stop. Preserve the database and verified pre-upgrade backup; report a typed, redacted not-ready reason.
+- A fresh database is distinguishable from a damaged or partially initialised database. Only a genuinely empty database may take the bootstrap path; an unrecognised non-empty database is not overwritten.
+
+**Locking and database ownership**
+- One process-wide engine lock serialises migration and restore. The implementation must use a cross-platform OS-backed exclusive lock primitive with a held OS handle (or a proven equivalent), not a timestamp-based lock file. The OS releases the lock on process death; diagnostic metadata may record PID, process-start token, host and operation but is not authority to steal a live lock.
+- Lock acquisition is bounded and fail-closed. A second engine instance must not open workers or perform schema writes while another owns the lock. A stale metadata record can be cleaned only after exclusive lock acquisition proves no owner holds it.
+- Global order: **engine migration/restore lock → quiesce workers and close database handles → filesystem promotion lock → open/validate database → release locks in reverse order**. Normal request transactions never acquire the engine lock while holding a database write transaction. Backup uses SQLite's online backup mechanism and a dedicated destination; it does not hold a long-lived application write transaction.
+- Keep SQLite transactions short. Never perform network I/O, encryption of large payloads, backup copying or worker waits while holding a database write transaction. Every connection is created by the factory and explicitly configured.
+
+**Backup creation and promotion**
+1. Acquire the required backup coordination lock and allocate a unique restricted staging file in the same filesystem as the verified-backup destination.
+2. Use SQLite Online Backup API from a dedicated read connection. The source may remain online for an ordinary backup; migration/restore coordination must prevent a schema transition from racing the snapshot.
+3. Close the destination, flush file contents and required directory metadata using platform-appropriate durability operations, then independently reopen and validate integrity, foreign keys, migration ledger/checksums and required engine metadata.
+4. Compute a cryptographic digest over the completed database and write a restricted manifest containing backup ID, timestamp, engine/schema versions, migration checksums, method, size and digest. The manifest contains no credential material.
+5. Encrypt at rest through a separately managed key provider. Verify the encrypted artifact can be authenticated/decrypted and the plaintext database still passes validation before marking the backup verified.
+6. Promote only a verified staging artifact using an atomic same-filesystem operation. If the platform cannot guarantee atomic replacement for the chosen path layout, retain the prior verified backup and use a versioned backup directory plus an atomic pointer/manifest update.
+7. Retention runs only after a newer backup is verified and promoted. It must preserve the configured minimum number/age of verified recovery points and never remove the last verified backup.
+
+**Restore transaction and crash journal**
+- Restore is an offline engine operation. First acquire the engine lock, reject new state-changing requests, stop scheduler/workers, wait for bounded shutdown acknowledgements, fence worker leases and close every database connection. If any process still holds the database or sidecar files, abort before promotion.
+- Decrypt to a restricted staging location; validate the backup manifest digest, encryption authentication, SQLite integrity, foreign keys, schema/migration compatibility and required metadata. A missing or mismatched credential-store backup is a recoverable-but-not-ready condition, not a reason to invent credentials.
+- Use a durable, checksummed restore journal outside the database being replaced. Journal writes use temp-write, flush, atomic rename and directory flush where supported. It records operation ID, candidate identity/digest, prior live identity, phase and timestamps only—never secrets. The journal is recovery metadata, not a source of application truth.
+- Proposed journal states: `PREPARED` → `CANDIDATE_VERIFIED` → `QUIESCED` → `SWAP_STARTED` → `LIVE_REOPENED` → `RECONCILED` → `COMPLETE`. Every transition is durable before the next irreversible action. Startup examines the journal under the engine lock and deterministically resumes validation/rollback; it never assumes a swap completed merely because a rename was attempted.
+- **Platform constraint:** SQLite database, WAL and SHM files must be treated as one coordinated state. Do not rename/replace the main file while any connection is open. Windows may prevent replacement while handles remain open; POSIX rename semantics do not remove the need to close handles and settle sidecars. The first implementation must test same-volume atomic operations on Windows, Linux and macOS. A versioned database directory with an atomically switched active pointer is the leading portable option to prototype, but is not approved until crash-consistency and path/permission tests pass on all three platforms.
+- After promotion, reopen through the connection factory; verify integrity, foreign keys and migration ledger again. Reconcile the secret provider, revoke all pre-restore sessions, rotate/re-establish engine session signing material as designed, increment/fence worker lease generations, reconcile interrupted jobs and finalisation state, then mark `RECONCILED`.
+- Only after all required checks pass may the orchestrator publish ready and start scheduler/workers. If credential references are unavailable, retain safe read-only diagnostics and require explicit credential repair; do not start affected transfers.
+
+**Startup/readiness state machine**
+`LOCKING` → `DATABASE_OPENING` → `MIGRATION_CHECK` → `BACKUP_CHECK` (only when required) → `SCHEMA_VALIDATION` → `SECRET_PROVIDER_CHECK` → `RESTORE_RECOVERY` (if journal exists) → `SESSION_AND_LEASE_FENCING` → `JOB_RECONCILIATION` → `WORKER_START` → `READY`.
+
+Any failure transitions to a typed `NOT_READY` state with a safe operator action. Authenticated application routes and workers remain unavailable until their dependencies pass. Liveness and readiness are separate signals.
+
+**Typed failure categories**
+- `MigrationManifestError`: missing, duplicate, untrusted or checksum-mismatched migration.
+- `MigrationHistoryError`: unknown/newer/gapped/tampered installed ledger.
+- `MigrationExecutionError`: DDL, ledger commit or postcondition failure.
+- `BackupCreationError` / `BackupVerificationError`: incomplete, corrupt, unauthenticated or incompatible backup.
+- `RestorePreconditionError`: active process/handle, missing key or unsupported candidate.
+- `RestorePromotionError`: swap/journal transition failed; preserve both candidate and prior recovery point.
+- `RecoveryReconciliationError`: session, credential, lease or job reconciliation incomplete; remain not-ready.
+- Error messages and diagnostics include operation ID and safe category, never SQL secrets, credentials, private keys, tokens or unrestricted filesystem paths.
+
+**Implementation order and acceptance mapping**
+1. Connection factory + migration manifest parser → MIG-01–05.
+2. OS-backed engine lock + concurrent-start tests → MIG-06–08.
+3. Transactional migration runner + crash checkpoints → MIG-09–20.
+4. Online backup, validation, encryption and atomic promotion → BAK-01–12.
+5. Restore journal, platform-specific swap adapter and rollback/restart recovery → RST-01–08.
+6. Secret-provider reconciliation, session revocation, lease fencing and job reconciliation → RST-09–13.
+7. Startup orchestrator/readiness and cross-platform crash drills → MIG/BAK/RST end-to-end gates.
+
+**Design decision still open:** Do not choose a specific OS-lock library, encryption envelope, active-database pointer implementation or platform swap primitive until a small executable cross-platform spike proves lock release on process death, crash-safe promotion, WAL/SHM handling and Windows/macOS/Linux behaviour. This work package defines the contract, not a production implementation.
+
 ##### 4. First implementation migration sequence
 
 | Migration | Scope | Compatibility rule |
@@ -2840,7 +2912,7 @@ Transfer-IQ/
 | P2.2 | Common protocol adapter contract | IN PROGRESS | Capability-based logical interface drafted; refine after independent server interoperability evidence |
 | P2.3 | HTTP API routes, schemas and error contract | IN PROGRESS | OpenAPI consistency decisions incorporated; structural/reference validation, static security-contract checks and Redocly semantic lint passed in GitHub Actions run 46848756765. Only remaining lint warning is the intentional WebSocket 101 upgrade lacking a conventional 2xx response; runtime/browser tests and final contract review remain |
 | P2.4 | WebSocket events and reconnect contract | IN PROGRESS | Detailed subprotocol, owner-scoped durable cursor, snapshot barrier, replay/resync, ephemeral progress and backpressure contract documented in api/EVENTS.md; static event-contract guard passes in CI run 46848756765; owner-scoped cursor schema now specified in §2.7A; implement EVT-01–EVT-12 against the engine |
-| P2.5 | Data model and entity relationships | IN PROGRESS | Composite owner-scoped event/job, job/attempt and lease constraints pass isolated SQLite fixtures. Migration ledger uniqueness/checksum-format checks pass CI run 46851271607. Detailed MIG-01–20, BAK-01–12 and RST-01–13 migration/backup/restore failure-injection acceptance cases are now specified in tests/security/ACCEPTANCE-PLAN.md; runtime migration orchestration and executable recovery tests remain outstanding |
+| P2.5 | Data model and entity relationships | IN PROGRESS | Composite owner-scoped event/job, job/attempt and lease constraints pass isolated SQLite fixtures. Migration ledger uniqueness/checksum-format checks pass CI run 46851271607. Detailed MIG-01–20, BAK-01–12 and RST-01–13 acceptance cases are mapped to the new migration-runner, backup, restore-journal, startup-readiness and worker-fencing component contracts in §2.7B.3A; runtime components and executable recovery tests remain outstanding |
 | P2.6 | Transfer state machine and legal transitions | IN PROGRESS | API command mapping in §2.5A and worker pause/cancel/finalisation acknowledgement in §2.5B; complete edge-case transition review |
 | P2.7 | Local and remote trust boundaries | RESEARCHING | Phase 1 architecture/security research incorporated; validate with browser and deployment tests |
 | P2.8 | Threat model and component-level controls | IN PROGRESS | Security acceptance test design completed in tests/security/ACCEPTANCE-PLAN.md; static API invariant guard scripts/validate_security_contract.py passes in CI; implement runtime harness and execute against real engine before security gate can pass |
