@@ -1,8 +1,8 @@
 """Experimental versioned SQLite database promotion using an atomic pointer.
 
-The candidate and live database are kept in immutable version directories.
-Only active.json is replaced atomically. This is a prototype, not a
-production restore implementation or a guarantee for every filesystem.
+Candidates are copied into unique staging directories, independently verified,
+then renamed into immutable version directories. Only active.json is replaced
+atomically. This is a prototype, not a production restore implementation.
 """
 from __future__ import annotations
 
@@ -12,8 +12,8 @@ import os
 import shutil
 import sqlite3
 import tempfile
+import uuid
 from pathlib import Path
-from typing import Callable
 
 
 class PromotionError(RuntimeError):
@@ -21,9 +21,7 @@ class PromotionError(RuntimeError):
 
 
 def _fsync_directory(path: Path) -> None:
-    # Directory fsync is available on many POSIX filesystems. Windows does
-    # not expose the same portable Python operation; that limitation is
-    # explicitly tested/documented rather than silently emulated.
+    # Python does not expose a portable Windows directory-fsync operation.
     if os.name == "nt":
         return
     fd = os.open(path, os.O_RDONLY)
@@ -39,6 +37,21 @@ def _digest(path: Path) -> str:
         for chunk in iter(lambda: stream.read(1024 * 1024), b""):
             h.update(chunk)
     return h.hexdigest()
+
+
+def _validate_version(version: object) -> str:
+    if (not isinstance(version, str) or not version.startswith("db-")
+            or len(version) <= 3 or "/" in version or "\\\\" in version
+            or version in (".", "..")):
+        raise PromotionError("invalid version identifier")
+    return version
+
+
+def _validate_digest(digest: object) -> str:
+    if (not isinstance(digest, str) or len(digest) != 64
+            or any(char not in "0123456789abcdef" for char in digest)):
+        raise PromotionError("invalid SHA-256 digest")
+    return digest
 
 
 def _validate_database(path: Path) -> None:
@@ -59,9 +72,9 @@ def _atomic_json(path: Path, value: dict) -> None:
     fd, temporary_name = tempfile.mkstemp(prefix=".pending-", dir=path.parent)
     temporary = Path(temporary_name)
     try:
-        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as stream:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\\n") as stream:
             json.dump(value, stream, sort_keys=True, separators=(",", ":"))
-            stream.write("\n")
+            stream.write("\\n")
             stream.flush()
             os.fsync(stream.fileno())
         os.replace(temporary, path)
@@ -74,15 +87,22 @@ def _atomic_json(path: Path, value: dict) -> None:
 def _read_pointer(root: Path) -> dict:
     try:
         value = json.loads((root / "active.json").read_text(encoding="utf-8"))
-        version = value["version"]
-        digest = value["sha256"]
-        if not isinstance(version, str) or not version.startswith("db-") or "/" in version or "\\" in version:
-            raise ValueError("invalid version")
-        if not isinstance(digest, str) or len(digest) != 64:
-            raise ValueError("invalid digest")
+        _validate_version(value["version"])
+        _validate_digest(value["sha256"])
         return value
     except (OSError, ValueError, KeyError, TypeError) as exc:
         raise PromotionError("active database pointer is missing or invalid") from exc
+
+
+def _remove_abandoned_staging(root: Path) -> None:
+    # Recovery is an offline operation: the engine lock must already be held
+    # and all workers/database handles must be stopped in the eventual product.
+    for staging in root.glob(".staging-*"):
+        if staging.is_dir() and not staging.is_symlink():
+            shutil.rmtree(staging)
+        elif staging.exists() or staging.is_symlink():
+            staging.unlink()
+    _fsync_directory(root)
 
 
 def active_database(root: str | Path) -> Path:
@@ -102,82 +122,93 @@ def promote_database(
     *,
     interrupt_at: str | None = None,
 ) -> Path:
-    """Promote a pre-staged immutable candidate; interruption hooks are test-only."""
+    """Promote a candidate; interruption hooks exist only for tests."""
     root = Path(root)
     candidate = Path(candidate)
-    if not version.startswith("db-") or "/" in version or "\\" in version:
-        raise PromotionError("invalid version identifier")
+    version = _validate_version(version)
     root.mkdir(parents=True, exist_ok=True)
-    versions = root / version
-    if versions.exists():
+    final_dir = root / version
+    if final_dir.exists():
         raise PromotionError("version directory already exists")
 
     _validate_database(candidate)
     digest = _digest(candidate)
-    versions.mkdir()
-    staged = versions / "database.sqlite"
-    shutil.copyfile(candidate, staged)
-    with staged.open("rb+") as stream:
-        os.fsync(stream.fileno())
-    _validate_database(staged)
-    if _digest(staged) != digest:
-        raise PromotionError("staged candidate digest mismatch")
-    _fsync_directory(versions)
+    staging = root / (".staging-" + uuid.uuid4().hex)
+    staging.mkdir()
+    staged = staging / "database.sqlite"
+    try:
+        if interrupt_at == "during_staging":
+            with candidate.open("rb") as source, staged.open("wb") as target:
+                target.write(source.read(max(1, candidate.stat().st_size // 2)))
+                target.flush()
+                os.fsync(target.fileno())
+            raise RuntimeError("injected interruption during candidate staging")
+
+        shutil.copyfile(candidate, staged)
+        with staged.open("rb+") as stream:
+            os.fsync(stream.fileno())
+        _validate_database(staged)
+        if _digest(staged) != digest:
+            raise PromotionError("staged candidate digest mismatch")
+        _fsync_directory(staging)
+        os.replace(staging, final_dir)
+        _fsync_directory(root)
+    except BaseException:
+        # Simulated/real process death bypasses this cleanup; startup recovery
+        # removes orphan staging directories after verifying the live pointer.
+        if staging.exists():
+            shutil.rmtree(staging)
+        raise
+
     _atomic_json(root / "restore-journal.json", {
-        "version": version,
-        "sha256": digest,
-        "phase": "CANDIDATE_VERIFIED",
+        "version": version, "sha256": digest, "phase": "CANDIDATE_VERIFIED",
     })
     if interrupt_at == "before_pointer":
         raise RuntimeError("injected interruption before active pointer swap")
 
     _atomic_json(root / "restore-journal.json", {
-        "version": version,
-        "sha256": digest,
-        "phase": "SWAP_STARTED",
+        "version": version, "sha256": digest, "phase": "SWAP_STARTED",
     })
     _atomic_json(root / "active.json", {"version": version, "sha256": digest})
     if interrupt_at == "after_pointer":
         raise RuntimeError("injected interruption after active pointer swap")
 
     _atomic_json(root / "restore-journal.json", {
-        "version": version,
-        "sha256": digest,
-        "phase": "COMPLETE",
+        "version": version, "sha256": digest, "phase": "COMPLETE",
     })
     return active_database(root)
 
 
 def recover_interrupted_promotion(root: str | Path) -> Path:
-    """Resolve a pending journal using the verified active pointer as authority."""
+    """Resolve journal and clean orphan staging only after verifying live DB."""
     root = Path(root)
-    journal_path = root / "restore-journal.json"
-    if not journal_path.exists():
-        return active_database(root)
-    try:
-        journal = json.loads(journal_path.read_text(encoding="utf-8"))
-        version = journal["version"]
-        expected = journal["sha256"]
-        phase = journal["phase"]
-    except (OSError, ValueError, KeyError, TypeError) as exc:
-        raise PromotionError("restore journal is invalid") from exc
-
     pointer = _read_pointer(root)
     active = root / pointer["version"] / "database.sqlite"
     _validate_database(active)
     if _digest(active) != pointer["sha256"]:
         raise PromotionError("active database failed recovery validation")
 
-    if pointer["version"] == version and pointer["sha256"] == expected:
-        # The atomic pointer swap happened. Finish the journal idempotently.
-        _atomic_json(journal_path, {
-            "version": version,
-            "sha256": expected,
-            "phase": "COMPLETE",
-        })
-    elif phase in ("CANDIDATE_VERIFIED", "SWAP_STARTED"):
-        # The pointer was not switched; retain the old verified live version.
-        pass
-    else:
-        raise PromotionError("journal and active pointer disagree")
+    journal_path = root / "restore-journal.json"
+    if journal_path.exists():
+        try:
+            journal = json.loads(journal_path.read_text(encoding="utf-8"))
+            version = _validate_version(journal["version"])
+            expected = _validate_digest(journal["sha256"])
+            phase = journal["phase"]
+            if phase not in ("CANDIDATE_VERIFIED", "SWAP_STARTED", "COMPLETE"):
+                raise ValueError("unknown journal phase")
+        except (OSError, ValueError, KeyError, TypeError, PromotionError) as exc:
+            raise PromotionError("restore journal is invalid") from exc
+
+        if pointer["version"] == version and pointer["sha256"] == expected:
+            _atomic_json(journal_path, {
+                "version": version, "sha256": expected, "phase": "COMPLETE",
+            })
+        elif phase in ("CANDIDATE_VERIFIED", "SWAP_STARTED"):
+            # Pointer never switched; verified old database remains authoritative.
+            pass
+        else:
+            raise PromotionError("journal and active pointer disagree")
+
+    _remove_abandoned_staging(root)
     return active
