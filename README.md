@@ -3224,3 +3224,8 @@ Added research/remote-file-browsing.md to define the normalized remote-entry mod
 
 Added research/remote-file-operations.md defining the common durable operation lifecycle, idempotency and stale-state checks, conflict policies, safe upload/download finalisation, mkdir/rename/delete/permissions semantics, bounded recursive operations, partial-result handling and FO-01–FO-16 acceptance tests. The design explicitly treats ambiguous disconnects as reconciliation cases, distinguishes server-side rename from copy-verify-delete, protects existing destinations during replacement, and makes recursive deletion non-atomic and opt-in. This is a research/design contract only; no production file-operation runtime is claimed.
 
+
+
+## Transfer queue and job controls
+
+Added `research/transfer-queue-and-job-controls.md` defining the PWA's engine-authoritative queue model, durable job states, versioned/idempotent controls, pause/resume/cancel/retry semantics, honest progress and ETA reporting, batch aggregation, restart reconciliation, accessibility and TQ-01–TQ-18 acceptance tests. This remains a research/design contract; no production queue UI or runtime job controller is claimed.
