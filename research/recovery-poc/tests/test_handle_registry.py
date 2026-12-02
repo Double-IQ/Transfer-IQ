@@ -231,7 +231,9 @@ while True:
     try:
         _wait_for_file(ready, worker)
         wal_path = Path(str(old_path) + "-wal")
+        shm_path = Path(str(old_path) + "-shm")
         assert wal_path.exists() and wal_path.stat().st_size > 0
+        assert shm_path.exists()
         worker.kill()
         worker.wait(timeout=10)
         assert wal_path.exists()
@@ -353,3 +355,40 @@ def test_active_database_remains_valid_after_live_wal_writes_and_checkpoint(tmp_
         assert connection.execute(
             "SELECT value FROM marker WHERE value='normal-live-write'"
         ).fetchone()
+
+
+def test_restore_coordinator_does_not_stop_workers_until_engine_lock_is_acquired(tmp_path: Path) -> None:
+    from engine_lock import EngineFileLock
+    root, old_source, new_source = tmp_path / "store", tmp_path / "old.sqlite", tmp_path / "new.sqlite"
+    make_db(old_source, "old")
+    make_db(new_source, "new")
+    promote_database(root, "db-old", old_source)
+    lock_path = tmp_path / "engine.lock"
+    coordinator = RestoreCoordinator(lock_path, DatabaseHandleRegistry())
+    stop_called = []
+    with EngineFileLock(lock_path, timeout=1):
+        with pytest.raises(RestoreCoordinationError, match="engine restore lock"):
+            coordinator.restore(
+                root, "db-new", new_source,
+                stop_workers=lambda timeout: stop_called.append(True) or True,
+                wait_external_handles_closed=lambda timeout: True,
+                timeout=0.05,
+            )
+    assert stop_called == []
+    assert read_marker(active_database(root)) == "old"
+
+
+def test_restore_coordinator_refuses_promotion_when_external_handles_remain(tmp_path: Path) -> None:
+    root, old_source, new_source = tmp_path / "store", tmp_path / "old.sqlite", tmp_path / "new.sqlite"
+    make_db(old_source, "old")
+    make_db(new_source, "new")
+    promote_database(root, "db-old", old_source)
+    coordinator = RestoreCoordinator(tmp_path / "engine.lock", DatabaseHandleRegistry())
+    with pytest.raises(RestoreCoordinationError, match="external database handles"):
+        coordinator.restore(
+            root, "db-new", new_source,
+            stop_workers=lambda timeout: True,
+            wait_external_handles_closed=lambda timeout: False,
+            timeout=1,
+        )
+    assert read_marker(active_database(root)) == "old"
