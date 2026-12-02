@@ -741,3 +741,50 @@ def test_restore_coordinator_fails_closed_when_checkpoint_is_still_busy(tmp_path
     finally:
         reader.close()
         writer.close()
+
+
+def test_interruption_after_verified_checkpoint_keeps_old_generation_and_recovers(
+    tmp_path: Path,
+) -> None:
+    root, old_source, new_source = tmp_path / "store", tmp_path / "old.sqlite", tmp_path / "new.sqlite"
+    make_db(old_source, "old")
+    make_db(new_source, "new")
+    promote_database(root, "db-old", old_source)
+    old_path = active_database(root)
+    with sqlite3.connect(old_path) as connection:
+        connection.execute("PRAGMA journal_mode=WAL")
+        connection.execute("PRAGMA wal_autocheckpoint=0")
+        connection.execute("INSERT INTO marker VALUES ('checkpointed-before-interruption')")
+        connection.commit()
+
+    coordinator = RestoreCoordinator(tmp_path / "engine.lock", DatabaseHandleRegistry())
+    def interrupt_after_checkpoint() -> None:
+        raise RuntimeError("simulated process interruption after verified checkpoint")
+
+    with pytest.raises(RuntimeError, match="after verified checkpoint"):
+        coordinator.restore(
+            root, "db-new", new_source,
+            stop_workers=lambda timeout: True,
+            wait_external_handles_closed=lambda timeout: True,
+            timeout=2,
+            after_checkpoint=interrupt_after_checkpoint,
+        )
+
+    assert active_database(root) == old_path
+    assert read_marker(old_path) == "old"
+    with sqlite3.connect(old_path) as connection:
+        assert connection.execute(
+            "SELECT value FROM marker WHERE value='checkpointed-before-interruption'"
+        ).fetchone()
+
+    recovered = recover_interrupted_promotion(root)
+    assert recovered == old_path
+    assert read_marker(recovered) == "old"
+
+    promoted = coordinator.restore(
+        root, "db-new", new_source,
+        stop_workers=lambda timeout: True,
+        wait_external_handles_closed=lambda timeout: True,
+        timeout=2,
+    )
+    assert read_marker(promoted) == "new"
