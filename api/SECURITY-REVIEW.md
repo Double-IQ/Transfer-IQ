@@ -12,7 +12,7 @@
 
 ## Latest contract validation
 
-GitHub Actions run [46847425581](https://github.com/Double-IQ/Transfer-IQ/actions/runs/46847425581) passed `openapi-spec-validator 0.7.2`, the repository's static security-contract guard (`scripts/validate_security_contract.py`) and Redocly CLI `1.34.5` against the current API and WebSocket event contracts. Redocly's sole remaining warning is the expected absence of a conventional 2xx response on the WebSocket `101 Switching Protocols` handshake; do not misrepresent the upgrade as a normal HTTP 200. These checks validate document structure, selected contract invariants and lint rules only, not runtime security or endpoint behaviour.
+GitHub Actions run [46848110511](https://github.com/Double-IQ/Transfer-IQ/actions/runs/46848110511) passed `openapi-spec-validator 0.7.2`, the repository's static security-contract guard (`scripts/validate_security_contract.py`) and Redocly CLI `1.34.5` against the current API and WebSocket event contracts. Redocly's sole remaining warning is the expected absence of a conventional 2xx response on the WebSocket `101 Switching Protocols` handshake; do not misrepresent the upgrade as a normal HTTP 200. These checks validate document structure, selected contract invariants and lint rules only, not runtime security or endpoint behaviour.
 
 ## Initial findings and current disposition (2026-12-02)
 
