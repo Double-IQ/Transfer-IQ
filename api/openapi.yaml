@@ -1381,12 +1381,6 @@ components:
         page: { $ref: '#/components/schemas/Page' }
         meta: { $ref: '#/components/schemas/ResponseMeta' }
       required: [data, page, meta]
-    LoginRequest:
-      type: object
-      additionalProperties: false
-      properties:
-        password: { type: string, minLength: 1, maxLength: 256, writeOnly: true }
-      required: [password]
     PasswordChangeRequest:
       type: object
       additionalProperties: false
