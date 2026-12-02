@@ -585,8 +585,6 @@ paths:
               schema: { $ref: '#/components/schemas/AsyncOperationResponse' }
         '422': { $ref: '#/components/responses/ValidationError' }
   /files/operations/{operation_id}:
-    deprecated: true
-    description: Deprecated compatibility alias. New clients must poll GET /operations/{operation_id}.
     parameters:
       - name: operation_id
         in: path
@@ -596,6 +594,8 @@ paths:
       tags: [Files]
       operationId: getFileOperation
       summary: Get a filesystem operation
+      deprecated: true
+      description: Deprecated compatibility alias. New clients must poll GET /operations/{operation_id}.
       responses:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
@@ -846,8 +846,6 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/AsyncOperationResponse' }
   /diagnostics/bundle/{bundle_id}:
-    deprecated: true
-    description: Deprecated compatibility alias. New clients must poll GET /operations/{operation_id}; the operation result contains the authorised short-lived download link.
     parameters:
       - name: bundle_id
         in: path
@@ -857,6 +855,8 @@ paths:
       tags: [Diagnostics]
       operationId: getDiagnosticBundle
       summary: Get a diagnostic support bundle
+      deprecated: true
+      description: Deprecated compatibility alias. New clients must poll GET /operations/{operation_id}; the operation result contains the authorised short-lived download link.
       responses:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
