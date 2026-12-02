@@ -1544,6 +1544,154 @@ Minimum test matrix:
 
 **Open decisions:** IPC transport and authentication per OS; exact lease/heartbeat/grace defaults; whether the worker resolves secrets directly or through a brokered engine IPC call; durability level for local file checkpoints; precise retry thresholds; and the safest atomic-replacement strategy for each protocol/server. These require prototype and failure-injection evidence. No worker implementation or test result is claimed by this design.
 
+
+
+#### 2.5C Remaining HTTP route contracts — lifecycle, trust, files, settings and operations (2026-12-02)
+
+**Status:** IN PROGRESS — route-level design proposal extending §2.5A. These contracts are not an OpenAPI document and are not implemented or tested. All routes are under /api/v1. Owner identity is always derived from the authenticated session. Engine-administration routes require a separate trusted-administration capability and are not exposed to an ordinary PWA session.
+
+##### 1. Route inventory and access classes
+
+| Method and route | Purpose | Access / result |
+|---|---|---|
+| POST /auth/setup | Create the first owner during protected first-run setup | One-time setup capability; 201 |
+| POST /auth/login | Authenticate owner and issue session cookie | Public but rate-limited; 200 |
+| POST /auth/logout | Revoke current session | Authenticated + CSRF; 204 |
+| GET /auth/session | Return safe current-session and owner status | Authenticated; 200 |
+| POST /auth/session/rotate | Rotate current session credentials | Authenticated + CSRF; 200 |
+| POST /auth/password/change | Change owner password and revoke other sessions | Authenticated + CSRF + recent re-authentication; 204 |
+| GET /connections | List connection profiles | Owner; paginated |
+| POST /connections | Create profile and credential | Owner + CSRF + idempotency; 201 |
+| GET /connections/{id} | Read safe profile details | Owner; 200 |
+| PATCH /connections/{id} | Update non-secret profile fields | Owner + CSRF + If-Match; 200 |
+| DELETE /connections/{id} | Disable/remove profile when safe | Owner + CSRF + If-Match; 204 |
+| POST /connections/{id}/test | Test network, protocol and authentication | Owner + CSRF + idempotency; 202 job resource |
+| GET /connections/{id}/trust | Read host-trust summary | Owner; 200 |
+| POST /connections/{id}/trust/ssh-host-key | Add or replace explicitly reviewed SSH host key | Owner + recent re-authentication; 201 |
+| DELETE /connections/{id}/trust/ssh-host-key/{fingerprint} | Remove a trusted SSH host key | Owner + recent re-authentication; 204 |
+| GET /files/roots | List registered local roots and permissions | Owner; 200 |
+| POST /files/roots | Register a local root through trusted engine-side selection | Trusted local administration; 201 |
+| PATCH /files/roots/{id} | Rename, change permissions or disable root | Trusted local administration + If-Match; 200 |
+| DELETE /files/roots/{id} | Disable/remove an unused root | Trusted local administration; 204 |
+| GET /files/local/{root_id} | Browse within a registered local root | Owner + root read permission; 200 |
+| GET /files/remote/{connection_id} | Browse a remote directory | Owner + connection; 200 |
+| POST /files/operations | Create directory, rename or delete a file/directory | Owner + CSRF + idempotency; 202 |
+| GET /files/operations/{id} | Read operation result/status | Owner; 200 |
+| GET /transfers | List jobs with bounded filters and pagination | Owner; 200 |
+| GET /transfers/{id} | Read one job and safe attempt summary | Owner; 200 |
+| GET /transfers/{id}/attempts | List attempt history | Owner; 200 |
+| GET /transfers/{id}/events | Read bounded durable job history | Owner; 200 |
+| GET /settings | Read allow-listed owner preferences | Owner; 200 |
+| PATCH /settings | Update allow-listed owner preferences | Owner + CSRF + If-Match; 200 |
+| GET /engine/health | Read minimal readiness/liveness | Local trusted probe or authenticated owner with reduced fields; 200/503 |
+| GET /engine/status | Read safe engine status and capacity summary | Owner; 200 |
+| GET /diagnostics | Read bounded redacted diagnostic records | Owner; 200 |
+| POST /diagnostics/bundle | Request a redacted support bundle | Owner + CSRF + idempotency; 202 |
+| GET /diagnostics/bundle/{id} | Read bundle status or download through a short-lived authorised response | Owner; 200/202 |
+| GET /events | WebSocket event stream | Authenticated session; see §2.6 |
+
+##### 2. Authentication and first-run lifecycle
+
+**First-run setup — POST /auth/setup**
+
+The setup route is enabled only while no owner exists and only through a short-lived setup capability delivered by a trusted local channel or deployment bootstrap process. It is not a public registration endpoint.
+
+Request fields: owner display label (optional), password, and one-time setup proof. Password policy is enforced server-side, with bounded length and breached/common-password checks where feasible. The proof is single-use, expires, is rate-limited and is consumed atomically with owner creation. The response contains only owner ID, safe account metadata and a newly issued session cookie. The proof and password are never echoed or logged. Once the owner exists, setup returns 404 or 409 without revealing account details.
+
+**Login — POST /auth/login**
+
+Request: username/owner identifier if the selected single-owner UX requires it, password, and optional client display metadata. For the one-owner deployment, avoid exposing account enumeration; generic authentication failure response for unknown owner and wrong password. Apply IP/local-peer and account-level rate limits, bounded password-hash work, and delay/backoff. Successful response sets an opaque random session cookie with the approved HttpOnly, Secure where supported, SameSite and path attributes. JSON contains safe session expiry metadata only, never the cookie value.
+
+**Session read — GET /auth/session**
+
+Returns owner display metadata, session creation/last activity/expiry, authentication strength and required re-authentication state. It does not return token hashes, session IDs usable as credentials or password metadata that assists guessing.
+
+**Rotation — POST /auth/session/rotate**
+
+Requires valid current session and CSRF protection. Rotate token material atomically, invalidate the old token, and apply a short overlap only if required to avoid concurrent-request races; any overlap must be one-time and bounded. Detect reuse of a rotated token and revoke the affected session family. Return a replacement cookie and safe expiry metadata.
+
+**Password change — POST /auth/password/change**
+
+Request: current password, new password and expected account version. Require recent re-authentication, CSRF and rate limits. Hash using the selected password-hashing policy. On success revoke all other sessions and rotate the current session. Password change does not change or reveal stored connection credentials. Return 204.
+
+Logout revokes the current server-side session before clearing the browser cookie. Logout-all, if exposed, is a separate POST /auth/sessions/revoke-all route requiring recent re-authentication and returns 204; all active WebSocket sessions are closed.
+
+##### 3. Connection lifecycle, testing and SSH trust
+
+Connection create/update follows §2.5A. Secret replacement is a dedicated operation: POST /connections/{id}/credential with an authenticated TLS request, CSRF, recent re-authentication and idempotency key. The request identifies the authentication method and supplies the new secret or key material once. The provider stores it; the API returns only secret_configured, credential_updated_at and a safe provider-availability status. A failed replacement preserves the prior credential. DELETE /connections/{id}/credential removes the provider entry only after checking active attempts and confirming the user's intent.
+
+**Connection test — POST /connections/{id}/test**
+
+Request: optional bounded timeout override and test mode (connect_only or authenticate_and_list). The engine uses the saved profile and credential reference; the client cannot override host, port, protocol, DNS result or destination policy through this route. The response is 202 with test_id and Location. GET /connection-tests/{test_id} returns state, timestamps, typed result, latency measurements and safe capability observations. It never returns raw banners, server paths, credentials or unrestricted server diagnostics. Test execution uses the same worker isolation, outbound policy and concurrency limits as transfers, but does not mutate transfer jobs.
+
+**SSH host-key trust**
+
+Unknown host keys are never silently accepted. A connection test may return a typed SSH_HOST_KEY_UNKNOWN result with the presented public-key algorithm, SHA-256 fingerprint and a bounded display representation. The UI must require an explicit trust decision after presenting the fingerprint and host/port context through an authenticated session. The trust-write request includes the exact fingerprint and key material returned by the engine's pending test, plus the profile version. The engine verifies that the fingerprint matches the supplied key, binds trust to the canonical host and port, and stores it in the protected trust provider. Changed keys return SSH_HOST_KEY_CHANGED and block connection until the owner explicitly reviews and replaces trust. Trust changes are audited. Never offer a one-click accept-any-key or automatic trust-on-first-use fallback.
+
+FTP/FTPS certificate validation remains strict. Any future certificate exception workflow must be separately designed; the initial contract has no ignore-invalid-certificate flag.
+
+##### 4. Local filesystem roots and file operations
+
+A filesystem root is a capability boundary, not merely a shortcut. The ordinary remote PWA must not be able to submit an arbitrary server absolute path to register a root. Root registration is performed through a trusted local engine UI/OS picker or a separately authenticated administration channel that can prove local operator intent.
+
+GET /files/roots returns root ID, display name, enabled state, allowed operations and a coarse availability state. It does not reveal resolved absolute paths by default. A trusted local administrator may request a path display for that root only where the platform permits and the operator is authorised.
+
+POST /files/operations uses a discriminated request body:
+
+- create_directory: root_id, parent_relative_path, new_name;
+- rename: root_id, source_relative_path, destination_parent_relative_path, new_name, expected_source_identity;
+- delete: root_id, target_relative_path, expected_target_identity, recursive=false.
+
+All paths are relative to the root and pass the same descriptor-relative/no-follow boundary checks as browsing and transfer staging. Names reject separators, dot segments, reserved device names where applicable, invalid encoding and platform-specific forbidden forms. Rename cannot cross roots in v1. Recursive delete is not available in the initial contract. Delete and overwrite-like actions require expected identity/version to reduce time-of-check/time-of-use races. Operations are durably queued and return 202; the operation resource reports completed, failed or needs_attention with a typed safe result. A retry must revalidate the target and must not repeat an ambiguous delete/rename blindly.
+
+Remote file mutations are not exposed through this generic local file-operation route. Remote create/rename/delete require a separate adapter-capability-aware contract and explicit confirmation; they remain out of scope for the initial route set.
+
+##### 5. Transfer read, history and retention routes
+
+GET /transfers supports only allow-listed filters: state, direction, connection_id, created_after, created_before and bounded text search over safe display names. Pagination is stable and owner-scoped. Sort keys are allow-listed; no arbitrary SQL/order expressions. GET /transfers/{id} returns the safe resource defined in §2.5A and an ETag/state_version.
+
+GET /transfers/{id}/attempts returns attempt number, lifecycle timestamps, terminal category, confirmed byte totals, verification result and redacted failure. Lease tokens, worker process internals, local absolute paths, credential references and private IPC data are excluded.
+
+GET /transfers/{id}/events returns bounded, ordered, schema-versioned history with an opaque cursor. Event payloads are allow-listed and secret-free. Retention expiry is explicit: if a cursor predates retained history, return 410 EVENT_HISTORY_EXPIRED with a current snapshot URL or instruction to fetch the job resource. History deletion/compaction must never remove the current job state or records needed for active recovery.
+
+##### 6. Settings and engine operations
+
+GET/PATCH /settings exposes only documented owner preferences such as theme, layout density, default conflict choice, confirmation preferences, transfer display units and notification preferences. PATCH rejects unknown keys and validates each value; use If-Match/version to prevent lost updates. Security policy, filesystem roots, bind address, TLS, outbound network policy, worker limits and service identity are not ordinary preferences.
+
+GET /engine/status returns engine version, uptime, readiness, active/queued worker counts, configured concurrency ceilings, storage health and feature capabilities. It excludes process command lines, environment variables, secret-provider identifiers, absolute storage paths and network interface inventory.
+
+GET /engine/health has minimal liveness and readiness modes. Liveness indicates the process can respond; readiness additionally checks database availability, migration compatibility and required core services. A failing dependency returns 503 with stable component codes, not sensitive details. Do not expose unauthenticated detailed health remotely.
+
+Diagnostics are redacted, bounded and paginated. A support bundle is generated asynchronously, excludes database contents and secrets by default, applies path/user-data redaction, records its own audit event and expires automatically. Bundle download uses an owner-authorised short-lived response; never return a permanent public URL. The bundle manifest lists included categories and redaction policy.
+
+##### 7. Common mutation and concurrency rules
+
+- Every state-changing cookie-authenticated route requires CSRF validation and strict Origin/Host checks. SameSite cookies are defence in depth, not a replacement.
+- All create/command operations use Idempotency-Key where retry could duplicate effects. A replay with the same body returns the original result; a different body returns 409.
+- Updates require If-Match or expected_version. Return 412 PRECONDITION_FAILED for a missing required If-Match header where HTTP conditional semantics are used, and 409 VERSION_CONFLICT for a supplied stale version.
+- Deletes are soft/disable operations where retained history or active jobs reference the resource. Physical deletion is a controlled lifecycle operation.
+- Long-running tests, diagnostics and file operations return 202 plus a resource URL; the request handler never waits for network transfer or unbounded filesystem work.
+- All list endpoints enforce maximum page size, query length, date range and response size. All payloads have configured byte limits.
+- Rate limits apply separately to login/setup, credential mutation, connection tests, file mutations, diagnostics and general API traffic.
+- Error bodies use the common §2.5A envelope and stable domain codes. Never reflect passwords, key material, raw remote paths, server banners or exception strings.
+
+##### 8. Route-level acceptance checklist
+
+- Setup succeeds once only; concurrent setup requests cannot create two owners; expired/replayed setup proof fails.
+- Login is generic for wrong password/unknown owner, rate-limited and does not leak session tokens in JSON, URLs or logs.
+- Session rotation rejects old tokens and detects reuse; password change revokes other sessions and closes their WebSockets.
+- Connection test cannot override a saved host or bypass DNS/address policy; test jobs obey worker limits and return safe typed results.
+- Unknown/changed SSH host keys block access until explicit fingerprint review; trust is host/port-bound and audited.
+- Credential replacement failure preserves the previous usable credential; delete/revoke cannot race an active transfer into secret loss.
+- Root registration is unavailable to an ordinary remote PWA session; every local browse/mutation is constrained to registered root permissions.
+- Rename/delete identity races fail safely; recursive delete is rejected in v1.
+- Transfer history pagination is stable; expired event cursors require snapshot recovery; retention never removes active recovery evidence.
+- Settings reject unknown/security-sensitive keys and stale versions.
+- Health and diagnostics disclose no secrets, environment values, unrestricted paths or internal topology.
+- Every mutation is covered for missing CSRF, invalid Origin, wrong owner, idempotency replay, stale version, oversized payload, rate limit and engine shutdown.
+
+**Open decisions:** exact setup bootstrap mechanism for each deployment mode; whether trusted local administration is a separate local UI or protected CLI/service interface; SSH trust provider format and rotation UX; remote file mutation scope for a later release; support-bundle export format and retention; and the final OpenAPI schema/code-generation approach. Resolve these before implementation. No route in this section is claimed to exist or to have passed tests.
+
 #### 2.6 WebSocket event contract (provisional)
 
 Proposed authenticated endpoint: /api/v1/events. Authentication must use the approved same-origin session mechanism; do not place access tokens in query strings.
@@ -2541,7 +2689,7 @@ Transfer-IQ/
 |---|---|---|---|
 | P2.1 | Component responsibilities and dependency boundaries | IN PROGRESS | Initial component ownership/dependency map documented; review against real workflows |
 | P2.2 | Common protocol adapter contract | IN PROGRESS | Capability-based logical interface drafted; refine after independent server interoperability evidence |
-| P2.3 | HTTP API routes, schemas and error contract | IN PROGRESS | Detailed conventions, connection/listing/transfer/command schemas, pagination, idempotency, status codes and error catalogue drafted in §2.5A; review and complete remaining route schemas |
+| P2.3 | HTTP API routes, schemas and error contract | IN PROGRESS | Shared conventions and core transfer schemas in §2.5A; auth/session, connection tests and SSH trust, filesystem roots/operations, transfer history, settings, health and diagnostics route contracts drafted in §2.5C; consolidate into OpenAPI and review |
 | P2.4 | WebSocket events and reconnect contract | IN PROGRESS | Authenticated event envelope, committed-event rule and snapshot-first recovery drafted; replay mechanism remains open |
 | P2.5 | Data model and entity relationships | IN PROGRESS | Logical schema and concrete baseline DDL drafted in §§2.7A–2.7B; resolve composite owner/job/attempt/lease constraints, then execute migration and recovery tests |
 | P2.6 | Transfer state machine and legal transitions | IN PROGRESS | API command mapping in §2.5A and worker pause/cancel/finalisation acknowledgement in §2.5B; complete edge-case transition review |
