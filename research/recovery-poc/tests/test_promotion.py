@@ -403,3 +403,18 @@ def test_active_database_rejects_symlinked_version_directory(tmp_path: Path) -> 
     )
     with pytest.raises(PromotionError, match="symlinks"):
         active_database(root)
+
+
+def test_recovery_removes_unpublished_atomic_metadata_temporary_files(
+    tmp_path: Path,
+) -> None:
+    root = tmp_path / "store"
+    first = tmp_path / "first.sqlite"
+    make_database(first, "old")
+    promote_database(root, "db-one", first)
+    abandoned = root / ".pending-interrupted"
+    abandoned.write_text('{"incomplete":', encoding="utf-8")
+
+    recovered = recover_interrupted_promotion(root)
+    assert marker(recovered) == "old"
+    assert not abandoned.exists()
