@@ -21,7 +21,7 @@ This experiment deliberately does not implement migrations, credentials, transfe
 - The backup can be reopened independently and passes integrity and foreign-key checks.
 - Versioned database directories are selected through a same-directory atomic JSON pointer replacement.
 - Injected interruption before pointer replacement retains the old database; interruption after replacement recovers the new database.
-- Corrupt candidates and active-pointer digest tampering are rejected.
+- Candidates are copied into unique staging directories, verified, and renamed into immutable version directories before pointer publication.\n- Recovery removes orphaned staging directories only after verifying the active database.\n- Corrupt candidates, malformed version identifiers, invalid journal digests and active-pointer digest tampering are rejected.
 
 ## Run
 
@@ -36,7 +36,7 @@ GitHub Actions runs the suite on Windows, Ubuntu and macOS. Record the runner OS
 
 ## Interpretation
 
-A passing test demonstrates only the tested OS/Python/filesystem combination. The promotion experiment is a first crash-recovery model, not proof of power-loss durability or universal filesystem semantics. It does not establish credential recovery, encryption, application-level migration correctness, or safe live-process restore. Windows directory durability differs from POSIX and requires additional platform-specific verification. Those remain separate experiments.
+A passing test demonstrates only the tested OS/Python/filesystem combination. The promotion experiment is a first crash-recovery model, not proof of power-loss durability or universal filesystem semantics. Staging interruption is represented by an orphaned partial directory; the recovery path verifies the active database before deleting such staging debris. The experiment still does not coordinate live workers or open database handles. It does not establish credential recovery, encryption, application-level migration correctness, or safe live-process restore. Windows directory durability differs from POSIX and requires additional platform-specific verification. Those remain separate experiments.
 
 The lock implementation uses `fcntl.flock` on POSIX and a one-byte `msvcrt.locking` region on Windows. The handle remains open for the lock lifetime. Metadata is intentionally not used to decide lock ownership. This is a candidate primitive, not a final library decision.
 
