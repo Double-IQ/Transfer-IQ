@@ -28,7 +28,7 @@ This experiment deliberately does not implement migrations, credentials, transfe
 - Killing a child process during candidate copying leaves the old active database recoverable; startup removes the abandoned partial staging directory.
 - Killing a child process immediately after the verified version directory is published leaves the old database active; recovery validates and removes the unactivated candidate.
 - Active database resolution rejects symlinked version directories and database files.
-- Corrupt candidates, malformed version identifiers, invalid journal digests and active-pointer digest tampering are rejected.
+- Corrupt candidates, malformed version identifiers, malformed active-pointer shapes/digests, invalid journal digests and active-pointer/journal disagreement are rejected.
 
 ## Run
 
@@ -70,3 +70,6 @@ The journal-recovery suite is expanded across the candidate-published, pre-point
 
 
 A deterministic checkpoint-entry hook now supports a subprocess test that kills the restore coordinator while its WAL TRUNCATE checkpoint is blocked by a pinned reader snapshot. The test checks that the process does not reach the post-checkpoint boundary, the old active pointer remains authoritative, WAL/SHM are not independently unlinked, committed data remains readable after SQLite recovery, and a subsequent coordinator can acquire the released engine lock and complete restore after the reader closes. This is a controlled process-termination test with a deliberately held reader; it is not a hard power-loss test. CI is pending.
+
+
+The active-pointer parser now also requires an exact two-field JSON object (`version` and `sha256`) and validates the version and digest before resolving a database path. Regression cases cover non-object JSON, missing/extra fields and malformed digests. The implementation and tests are committed; the cross-platform CI run has not yet been observed.
