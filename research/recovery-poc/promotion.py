@@ -105,10 +105,20 @@ def _remove_abandoned_staging(root: Path) -> None:
     _fsync_directory(root)
 
 
+def _database_for_version(root: Path, version: str) -> Path:
+    version_dir = root / _validate_version(version)
+    database = version_dir / "database.sqlite"
+    if version_dir.is_symlink() or database.is_symlink():
+        raise PromotionError("database version path must not contain symlinks")
+    if not version_dir.is_dir():
+        raise PromotionError("database version directory is missing")
+    return database
+
+
 def active_database(root: str | Path) -> Path:
     root = Path(root)
     pointer = _read_pointer(root)
-    database = root / pointer["version"] / "database.sqlite"
+    database = _database_for_version(root, pointer["version"])
     _validate_database(database)
     if _digest(database) != pointer["sha256"]:
         raise PromotionError("active database digest mismatch")
@@ -188,7 +198,7 @@ def recover_interrupted_promotion(root: str | Path) -> Path:
     """Resolve journal and clean orphan staging only after verifying live DB."""
     root = Path(root)
     pointer = _read_pointer(root)
-    active = root / pointer["version"] / "database.sqlite"
+    active = _database_for_version(root, pointer["version"])
     _validate_database(active)
     if _digest(active) != pointer["sha256"]:
         raise PromotionError("active database failed recovery validation")
@@ -213,10 +223,9 @@ def recover_interrupted_promotion(root: str | Path) -> Path:
             # Pointer never switched; retain the old database and discard only
             # this journal-identified, digest-matching unactivated candidate.
             candidate_dir = root / version
-            if candidate_dir.exists():
-                candidate_db = candidate_dir / "database.sqlite"
-                if (candidate_dir.is_symlink() or not candidate_db.is_file()
-                        or _digest(candidate_db) != expected):
+            if candidate_dir.exists() or candidate_dir.is_symlink():
+                candidate_db = _database_for_version(root, version)
+                if (not candidate_db.is_file() or _digest(candidate_db) != expected):
                     raise PromotionError("unactivated candidate failed recovery validation")
                 shutil.rmtree(candidate_dir)
                 _fsync_directory(root)
