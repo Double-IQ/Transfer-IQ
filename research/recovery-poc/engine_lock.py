@@ -79,8 +79,10 @@ class EngineFileLock:
             if fd is not None:
                 os.close(fd)
             if self._file is not None:
-                self._file.close()
-                self._file = None
+                try:
+                    self._file.close()
+                finally:
+                    self._file = None
             raise
 
     def release(self) -> None:
