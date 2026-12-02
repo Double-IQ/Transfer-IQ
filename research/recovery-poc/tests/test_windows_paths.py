@@ -45,3 +45,23 @@ def test_handle_adapter_rejects_final_component_symlink_when_available(tmp_path:
             link, access="read", disposition="open_existing",
             os_flags=os.O_RDONLY | os.O_BINARY,
         )
+
+
+
+def test_handle_adapter_rejects_reparse_point_in_ancestor_chain(tmp_path: Path) -> None:
+    target_dir = tmp_path / "real-directory"
+    target_dir.mkdir()
+    junction = tmp_path / "directory-junction"
+    result = __import__("subprocess").run(
+        ["cmd", "/c", "mklink", "/J", str(junction), str(target_dir)],
+        capture_output=True, text=True,
+    )
+    if result.returncode != 0:
+        pytest.skip("Windows runner cannot create directory junctions")
+    target_file = target_dir / "inside.json"
+    target_file.write_text('{"inside": true}', encoding="utf-8")
+    with pytest.raises(OSError, match="reparse point"):
+        open_checked_windows_file(
+            junction / "inside.json", access="read", disposition="open_existing",
+            os_flags=os.O_RDONLY | os.O_BINARY,
+        )
