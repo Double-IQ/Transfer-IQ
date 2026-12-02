@@ -10,6 +10,10 @@
 - A separate Redocly CLI semantic lint step has been added to CI. Its result is tracked by the workflow run for the current commit.
 - Structural validation does not prove authorisation, runtime behaviour, protocol safety or conformance.
 
+## Latest contract validation
+
+GitHub Actions run [46845546084](https://github.com/Double-IQ/Transfer-IQ/actions/runs/46845546084) passed both `openapi-spec-validator 0.7.2` and Redocly CLI `1.34.5` against the current API contract. Redocly's sole remaining warning is the expected absence of a conventional 2xx response on the WebSocket `101 Switching Protocols` handshake; do not misrepresent the upgrade as a normal HTTP 200. These checks validate document structure and lint rules only, not runtime security or endpoint behaviour.
+
 ## Initial findings and current disposition (2026-12-02)
 
 ### SEC-API-01 — Password-change response does not describe session rotation
