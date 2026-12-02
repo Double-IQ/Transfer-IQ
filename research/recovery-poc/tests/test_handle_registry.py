@@ -936,10 +936,13 @@ def test_killed_coordinator_while_wal_checkpoint_is_blocked_by_reader_recovers_c
     reader.execute("PRAGMA journal_mode=WAL")
     reader.execute("BEGIN")
     assert reader.execute("SELECT value FROM marker").fetchone()[0] == "old"
-    with sqlite3.connect(old_path, timeout=0.1) as writer:
+    writer = sqlite3.connect(old_path, timeout=0.1)
+    try:
         writer.execute("PRAGMA wal_autocheckpoint=0")
         writer.execute("INSERT INTO marker VALUES ('committed-behind-reader')")
         writer.commit()
+    finally:
+        writer.close()
 
     wal_path = Path(str(old_path) + "-wal")
     shm_path = Path(str(old_path) + "-shm")
