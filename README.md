@@ -1692,6 +1692,29 @@ Diagnostics are redacted, bounded and paginated. A support bundle is generated a
 
 **Open decisions:** exact setup bootstrap mechanism for each deployment mode; whether trusted local administration is a separate local UI or protected CLI/service interface; SSH trust provider format and rotation UX; remote file mutation scope for a later release; support-bundle export format and retention; and the final OpenAPI schema/code-generation approach. Resolve these before implementation. No route in this section is claimed to exist or to have passed tests.
 
+
+
+#### 2.5D OpenAPI 3.1 contract baseline (2026-12-02)
+
+**Status:** IN PROGRESS — first machine-readable API baseline committed at \`api/openapi.yaml\`. It is a design artefact, not a generated server/client, deployed API or test-passing implementation.
+
+The specification currently defines:
+- OpenAPI 3.1 document metadata, proposed local/remote server placeholders, tags and reusable security schemes.
+- Session-cookie authentication, CSRF and idempotency header schemes, plus a separately identified trusted local-administration scheme.
+- Route definitions for first-run setup, login/logout/session/password lifecycle; connection profiles, credentials and connection tests; SSH host-key trust; filesystem roots, browsing and local file operations; transfers, commands, attempts and events; preferences; engine health/status; and diagnostics.
+- Shared request/response schemas, pagination, resource versions, error envelopes, typed transfer states, endpoint discriminators and asynchronous operation responses.
+- Explicit descriptions for security boundaries and operations that are intentionally unavailable to ordinary remote PWA sessions.
+
+**Important review notes before implementation:**
+1. Treat the document as a contract baseline, not yet a frozen API. Resolve the remaining design decisions recorded in §§2.5A–2.5C.
+2. Run an OpenAPI 3.1 validator and resolve every structural/reference error. Then add request/response examples and negative cases for security-sensitive operations.
+3. Reconcile HTTP semantics consistently, especially 201 versus 202 for connection creation, 412 versus 409 for version failures, cookie attributes on loopback HTTP versus remote HTTPS, and WebSocket handshake documentation.
+4. Confirm that every response uses the common envelope and that every route has complete success and error responses. The first baseline intentionally leaves some response details concise.
+5. Decide whether the trusted local administration session is a separate authentication mechanism or a local pairing/capability extension; do not implement the placeholder security scheme as-is without that review.
+6. Generate client types only after the contract passes linting and review. Server handlers and generated clients must not silently diverge from this file.
+
+No live endpoint, generated SDK, validator result or implementation is claimed by this commit.
+
 #### 2.6 WebSocket event contract (provisional)
 
 Proposed authenticated endpoint: /api/v1/events. Authentication must use the approved same-origin session mechanism; do not place access tokens in query strings.
@@ -2689,7 +2712,7 @@ Transfer-IQ/
 |---|---|---|---|
 | P2.1 | Component responsibilities and dependency boundaries | IN PROGRESS | Initial component ownership/dependency map documented; review against real workflows |
 | P2.2 | Common protocol adapter contract | IN PROGRESS | Capability-based logical interface drafted; refine after independent server interoperability evidence |
-| P2.3 | HTTP API routes, schemas and error contract | IN PROGRESS | Shared conventions and core transfer schemas in §2.5A; auth/session, connection tests and SSH trust, filesystem roots/operations, transfer history, settings, health and diagnostics route contracts drafted in §2.5C; consolidate into OpenAPI and review |
+| P2.3 | HTTP API routes, schemas and error contract | IN PROGRESS | Route designs in §§2.5A–2.5C and initial machine-readable OpenAPI 3.1 baseline at api/openapi.yaml; validate/lint, reconcile HTTP semantics, complete examples and security/error coverage before freezing |
 | P2.4 | WebSocket events and reconnect contract | IN PROGRESS | Authenticated event envelope, committed-event rule and snapshot-first recovery drafted; replay mechanism remains open |
 | P2.5 | Data model and entity relationships | IN PROGRESS | Logical schema and concrete baseline DDL drafted in §§2.7A–2.7B; resolve composite owner/job/attempt/lease constraints, then execute migration and recovery tests |
 | P2.6 | Transfer state machine and legal transitions | IN PROGRESS | API command mapping in §2.5A and worker pause/cancel/finalisation acknowledgement in §2.5B; complete edge-case transition review |
