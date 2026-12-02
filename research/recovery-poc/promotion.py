@@ -99,16 +99,26 @@ def _validate_store_root(root: Path) -> None:
 
 def _read_metadata_json(root: Path, filename: str, label: str) -> dict:
     path = root / filename
+    fd = None
     try:
-        mode = path.lstat().st_mode
-        if stat.S_ISLNK(mode) or not stat.S_ISREG(mode):
+        flags = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0)
+        # On POSIX, reject symlinks atomically at open time rather than relying
+        # on a separate lstat() that can race with a path replacement.
+        flags |= getattr(os, "O_NOFOLLOW", 0)
+        fd = os.open(path, flags)
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
             raise PromotionError(f"{label} must be a regular, non-symlink file")
-        value = json.loads(path.read_text(encoding="utf-8"))
+        with os.fdopen(fd, "r", encoding="utf-8") as stream:
+            fd = None
+            value = json.load(stream)
         if not isinstance(value, dict):
             raise PromotionError(f"{label} must contain a JSON object")
         return value
     except (OSError, ValueError) as exc:
         raise PromotionError(f"{label} is missing or invalid") from exc
+    finally:
+        if fd is not None:
+            os.close(fd)
 
 
 def _read_pointer(root: Path) -> dict:
