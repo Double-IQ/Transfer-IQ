@@ -3101,3 +3101,6 @@ The first critical milestone is a working, authenticated PWA-to-local-engine pro
 TransferIQ will be built methodically, with research before high-impact decisions, explicit build steps, testable acceptance criteria and visible progress tracking.
 
 This README is the one master project document. Keep it current throughout the project so that the project can be resumed at any time without losing decisions, context or the next action.
+
+
+The recovery PoC now includes expanded journal-restart tests: repeated recovery across pre-/post-pointer boundaries, stale CANDIDATE_VERIFIED and SWAP_STARTED states, strict journal shape validation, and fail-closed handling of altered candidate files. The implementation and tests are committed; the latest cross-platform Actions runs are queued, so this is not yet recorded as a passing platform matrix. Phase 1 remains NOT PASSED and production recovery components remain outstanding.
