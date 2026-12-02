@@ -1,0 +1,40 @@
+# TransferIQ database lifecycle proof of concept
+
+**Status:** Initial cross-platform experiment; not production-ready and not yet validated on all target operating systems.
+
+## Purpose
+
+Prove two prerequisites before selecting the production migration/restore implementation:
+
+1. An OS-held exclusive lock serialises engine processes and is released by the operating system after process termination.
+2. SQLite's Online Backup API produces a consistent, independently verifiable database snapshot while the source uses WAL mode.
+
+This experiment deliberately does not implement migrations, credentials, transfer jobs, encryption, restore promotion or a production readiness API.
+
+## Test scope
+
+- Exclusive lock acquisition and bounded contention timeout.
+- A second process cannot acquire a held lock.
+- Terminating the lock owner releases the OS lock without age-based lock stealing.
+- The same lock file can be acquired again after owner termination.
+- SQLite backup API captures committed data in WAL mode.
+- The backup can be reopened independently and passes integrity and foreign-key checks.
+
+## Run
+
+Python 3.10+:
+
+```sh
+python -m pip install -r research/recovery-poc/requirements.txt
+python -m pytest -q research/recovery-poc/tests
+```
+
+GitHub Actions runs the suite on Windows, Ubuntu and macOS. Record the runner OS and Python version with results.
+
+## Interpretation
+
+A passing test demonstrates only the tested OS/Python/filesystem combination. It does not establish crash-safe database replacement, directory fsync semantics, credential recovery, encryption, or application-level migration correctness. Those remain separate experiments.
+
+The lock implementation uses `fcntl.flock` on POSIX and a one-byte `msvcrt.locking` region on Windows. The handle remains open for the lock lifetime. Metadata is intentionally not used to decide lock ownership. This is a candidate primitive, not a final library decision.
+
+Never point this prototype at a production database or expose it as a service.
