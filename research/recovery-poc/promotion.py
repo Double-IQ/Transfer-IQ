@@ -126,8 +126,21 @@ def active_database(root: str | Path) -> Path:
     pointer = _read_pointer(root)
     database = _database_for_version(root, pointer["version"])
     _validate_database(database)
-    if _digest(database) != pointer["sha256"]:
-        raise PromotionError("active database digest mismatch")
+    # The SHA-256 in active.json identifies the candidate as it was verified
+    # at activation. The live SQLite file is mutable: committed transactions
+    # and WAL checkpoints legitimately change its bytes after activation.
+    # Compare pointer identity to a COMPLETE journal record, not to the live
+    # database file's current digest.
+    journal_path = root / "restore-journal.json"
+    if journal_path.exists():
+        try:
+            journal = json.loads(journal_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            raise PromotionError("restore journal is invalid") from exc
+        if (journal.get("phase") == "COMPLETE"
+                and journal.get("version") == pointer["version"]
+                and journal.get("sha256") != pointer["sha256"]):
+            raise PromotionError("active pointer and completed journal disagree")
     return database
 
 
@@ -213,8 +226,9 @@ def recover_interrupted_promotion(root: str | Path) -> Path:
     pointer = _read_pointer(root)
     active = _database_for_version(root, pointer["version"])
     _validate_database(active)
-    if _digest(active) != pointer["sha256"]:
-        raise PromotionError("active database failed recovery validation")
+    # A live SQLite database may have changed since activation. Integrity and
+    # foreign-key checks are authoritative here; the stored digest identifies
+    # the original verified candidate, not every subsequent mutable DB state.
 
     journal_path = root / "restore-journal.json"
     if journal_path.exists():
