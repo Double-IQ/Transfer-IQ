@@ -8,7 +8,9 @@ from pathlib import Path
 
 import pytest
 
-from research.recovery_poc.engine_lock import EngineFileLock, LockTimeout
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from engine_lock import EngineFileLock, LockTimeout
 
 
 def test_lock_excludes_second_owner_and_releases_on_close(tmp_path: Path) -> None:
@@ -26,7 +28,7 @@ def test_lock_excludes_second_owner_and_releases_on_close(tmp_path: Path) -> Non
 
 def test_os_releases_lock_after_owner_process_is_terminated(tmp_path: Path) -> None:
     path = tmp_path / "engine.lock"
-    source_root = Path(__file__).resolve().parents[3]
+    source_root = Path(__file__).resolve().parents[1]
     child_code = """
 import sys, time
 from research.recovery_poc.engine_lock import EngineFileLock
