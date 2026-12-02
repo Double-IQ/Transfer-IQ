@@ -875,11 +875,28 @@ paths:
       tags: [Engine]
       operationId: transferEventStream
       summary: Open the authenticated transfer event stream
-      description: WebSocket upgrade endpoint; authenticate with the same-origin session. Never put session tokens in query parameters.
+      description: |
+        Authenticated same-origin WebSocket endpoint. Requires the
+        transferiq.v1 subprotocol, the __Host-tq_session cookie, exact Origin
+        validation and active-session revalidation. Never place tokens in
+        query parameters. Event envelope, subscriptions, replay, snapshot
+        barriers, backpressure and close semantics are specified in api/EVENTS.md.
       x-transferiq-protocol: websocket
+      x-transferiq-event-contract: api/EVENTS.md
+      security: [{ sessionCookie: [] }]
+      parameters:
+        - name: Sec-WebSocket-Protocol
+          in: header
+          required: true
+          schema: { type: string, const: transferiq.v1 }
       responses:
         '403': { $ref: '#/components/responses/Forbidden' }
-        '101': { description: WebSocket protocol upgrade. }
+        '101':
+          description: WebSocket protocol upgrade; selected subprotocol is transferiq.v1.
+          headers:
+            Sec-WebSocket-Protocol:
+              required: true
+              schema: { type: string, const: transferiq.v1 }
         '401': { $ref: '#/components/responses/Unauthorized' }
 components:
   securitySchemes:
