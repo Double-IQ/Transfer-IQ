@@ -32,6 +32,7 @@ class RestoreCoordinator:
         stop_workers: Callable[[float], bool],
         wait_external_handles_closed: Callable[[float], bool],
         timeout: float = 10.0,
+        before_checkpoint: Callable[[], None] | None = None,
         after_checkpoint: Callable[[], None] | None = None,
     ) -> Path:
         if timeout <= 0:
@@ -49,6 +50,8 @@ class RestoreCoordinator:
                     live_database = active_database(root)
                     connection = None
                     try:
+                        if before_checkpoint is not None:
+                            before_checkpoint()
                         connection = sqlite3.connect(live_database, timeout=timeout)
                         checkpoint = connection.execute(
                             "PRAGMA wal_checkpoint(TRUNCATE)"
