@@ -3184,3 +3184,8 @@ Windows-only tests provision and verify a private root, then deliberately add an
 ## Windows engine identity and installation boundary
 
 Added `research/windows-engine-identity.md` to connect the ACL proof of concept to installation and runtime identity. It documents the preferred per-user desktop engine and the separately configured machine-wide Windows Service option, exact SID-resolution/startup-match requirements, credential and filesystem implications, and acceptance tests for install, upgrade, logoff, service restart and recovery. The choice remains **research in progress**: no production installer or identity enforcement is claimed. The current ACL PoC still needs handle-based security-descriptor verification and effective-access review before production approval.
+
+
+## Desktop engine lifecycle comparison
+
+Added `research/desktop-engine-lifecycle.md` with an evidence-based comparison of Windows per-user startup, Linux systemd user units/lingering, and macOS LaunchAgents/LaunchDaemons. Recommendation: the normal desktop engine runs independently of the PWA under the interactive user's identity; closing the PWA does not stop transfers, while logout/reboot triggers durable recovery rather than a promise of uninterrupted transfer. Unattended operation remains an explicit opt-in with a separately configured service identity and filesystem/credential boundary. Platform adapters, installers and lifecycle tests are not implemented; exact startup mechanisms and supported-version behavior remain open research items.
