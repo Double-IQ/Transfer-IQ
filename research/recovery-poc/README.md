@@ -76,3 +76,6 @@ The active-pointer parser now also requires an exact two-field JSON object (`ver
 
 
 The latest path-validation increment rejects symlinked candidate database inputs and constructs SQLite read-only URIs from resolved, URI-encoded filesystem paths. This covers filenames and parent directories containing characters such as spaces, `#`, `?` and `%`. Regression tests were committed; GitHub Actions has not yet produced a run for these commits, so cross-platform verification remains pending.
+
+
+The latest path-hardening increment also treats the database-store root and its recovery metadata as security boundaries: the root must be a real directory, while `active.json` and `restore-journal.json` must be regular non-symlink files before parsing. Regression tests cover symlinked root, active pointer and restore journal (skipping only where the runner cannot create symlinks). The source, tests and master-plan tracker are committed; GitHub Actions has not yet started a run for these commits, so this increment is not yet cross-platform verified.
