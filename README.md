@@ -1712,8 +1712,10 @@ The specification currently defines:
 4. Confirm that every response uses the common envelope and that every route has complete success and error responses. The first baseline intentionally leaves some response details concise.
 5. Decide whether the trusted local administration session is a separate authentication mechanism or a local pairing/capability extension; do not implement the placeholder security scheme as-is without that review.
 6. Generate client types only after the contract passes linting and review. Server handlers and generated clients must not silently diverge from this file.
+7. Security and semantic review findings are recorded in `api/SECURITY-REVIEW.md`. High-priority unresolved items include password-change cookie rotation, the trusted local-administration mechanism, private-key credential payload shape, outbound SSRF policy and first-owner setup-proof lifecycle.
+8. Redocly CLI 1.34.5 semantic lint now runs in CI. The current run passed after adding summaries to all operations; its remaining warnings (including missing 4xx documentation on several operations and unused components) are tracked for cleanup.
 
-Validation evidence: GitHub Actions run 46840972638 completed the Validate OpenAPI 3.1 step successfully against the example-enriched specification. This validates document structure and references only; it is not a semantic security review, endpoint test or implementation test.
+Validation evidence: GitHub Actions run 46840972638 passed structural/reference validation. Run 46841633480 passed both openapi-spec-validator 0.7.2 and Redocly CLI 1.34.5 lint after operation summaries were added. Redocly still reports non-blocking warnings; this is not a semantic security sign-off, endpoint test or implementation test. Detailed security findings are in api/SECURITY-REVIEW.md.
 
 #### 2.6 WebSocket event contract (provisional)
 
