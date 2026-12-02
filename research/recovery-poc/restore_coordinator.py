@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from pathlib import Path
 import sqlite3
+import time
 from typing import Callable
 
 from engine_lock import EngineFileLock, LockTimeout
@@ -37,13 +38,21 @@ class RestoreCoordinator:
     ) -> Path:
         if timeout <= 0:
             raise ValueError("timeout must be positive")
+        deadline = time.monotonic() + timeout
+
+        def remaining(stage: str) -> float:
+            budget = deadline - time.monotonic()
+            if budget <= 0:
+                raise RestoreCoordinationError(f"restore deadline expired during {stage}")
+            return budget
+
         try:
-            with EngineFileLock(self.lock_path, timeout=timeout):
-                if not stop_workers(timeout):
+            with EngineFileLock(self.lock_path, timeout=remaining("engine lock acquisition")):
+                if not stop_workers(remaining("worker shutdown")):
                     raise RestoreCoordinationError("worker shutdown was not confirmed")
-                if not wait_external_handles_closed(timeout):
+                if not wait_external_handles_closed(remaining("external handle closure")):
                     raise RestoreCoordinationError("external database handles remain open")
-                with self.handle_registry.quiesce(timeout=timeout):
+                with self.handle_registry.quiesce(timeout=remaining("local handle quiescence")):
                     if not self.handle_registry.is_quiesced:
                         raise RestoreCoordinationError("local database handles remain open")
                     # Verify the WAL checkpoint after every known handle closes.
@@ -52,7 +61,9 @@ class RestoreCoordinator:
                     try:
                         if before_checkpoint is not None:
                             before_checkpoint()
-                        connection = sqlite3.connect(live_database, timeout=timeout)
+                        connection = sqlite3.connect(
+                            live_database, timeout=remaining("WAL checkpoint")
+                        )
                         checkpoint = connection.execute(
                             "PRAGMA wal_checkpoint(TRUNCATE)"
                         ).fetchone()
