@@ -4,6 +4,9 @@ on:
   push:
     paths:
       - 'api/openapi.yaml'
+      - 'README.md'
+      - 'database/migrations/0001_initial_schema.sql'
+      - 'scripts/validate_sqlite_schema.py'
       - 'api/EVENTS.md'
       - 'scripts/validate_security_contract.py'
       - 'tests/security/ACCEPTANCE-PLAN.md'
@@ -34,5 +37,7 @@ jobs:
         run: openapi-spec-validator api/openapi.yaml
       - name: Validate security contract invariants
         run: python scripts/validate_security_contract.py
+      - name: Validate SQLite schema
+        run: python scripts/validate_sqlite_schema.py
       - name: Semantic lint
         run: npx --yes @redocly/cli@1.34.5 lint api/openapi.yaml
