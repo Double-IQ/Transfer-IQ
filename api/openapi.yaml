@@ -39,7 +39,18 @@ paths:
       operationId: setupOwner
       security: []
       summary: Create the first owner using a one-time trusted setup capability.
-      description: Available only before an owner exists; not a public registration endpoint.
+      description: |
+        Available only before an owner exists; not a public registration endpoint.
+        On first engine startup, the engine generates a cryptographically random
+        256-bit base64url proof, stores only its hash, and exposes the proof once
+        through a trusted provisioning channel: a native local launcher window
+        for desktop mode, or an authenticated operator console/protected
+        owner-only file for remote mode. Never place the proof in a URL, browser
+        storage, logs, analytics or ordinary application diagnostics. The proof
+        expires after five minutes, is rate-limited, and is atomically consumed
+        with successful owner creation. Failed attempts are throttled. Once an
+        owner exists, setup is permanently disabled; recovery is a separate
+        operator-controlled procedure and must not re-enable this endpoint.
       x-transferiq-access: trusted-first-run-only
       requestBody:
         required: true
@@ -132,7 +143,13 @@ paths:
           application/json:
             schema: { $ref: '#/components/schemas/PasswordChangeRequest' }
       responses:
-        '204': { description: Password changed; other sessions revoked and current session rotated. }
+        '200':
+          description: Password changed; other sessions revoked and current session rotated atomically.
+          headers:
+            Set-Cookie: { $ref: '#/components/headers/SessionCookie' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OwnerSessionResponse' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '422': { $ref: '#/components/responses/ValidationError' }
@@ -152,6 +169,17 @@ paths:
       tags: [Connections]
       operationId: createConnection
       summary: Create a connection profile
+      description: |
+        Profile creation does not accept credentials. Add secrets in a separate
+        credential request so they are never mixed into general profile updates.
+        Before connect/test, the engine resolves all A and AAAA records, rejects
+        prohibited destinations, and pins an approved address for that attempt.
+        DNS is revalidated on reconnect. Remote mode blocks loopback, private,
+        link-local, multicast, unspecified, reserved and cloud metadata ranges
+        by default. Local mode may allow LAN destinations only through an
+        explicit owner-approved policy. FTP/FTPS passive data endpoints are
+        independently validated against the same outbound policy.
+      x-transferiq-egress-policy: enforced-by-engine-before-each-socket
       security: [{ sessionCookie: [], csrfHeader: [], idempotencyKey: [] }]
       requestBody:
         required: true
@@ -167,7 +195,6 @@ paths:
                   host: files.example.net
                   port: 22
                   username: transfer-user
-                  authentication: { method: password, secret: 'never-use-this-placeholder-as-a-real-secret' }
                   trust: { host_key_policy: known_hosts }
       responses:
         '201':
@@ -194,6 +221,8 @@ paths:
       tags: [Connections]
       operationId: updateConnection
       summary: Update a connection profile
+      description: Host changes are subject to the same DNS resolution, address validation, address pinning, reconnect revalidation and FTP/FTPS data-channel policy as profile creation.
+      x-transferiq-egress-policy: enforced-by-engine-before-each-socket
       security: [{ sessionCookie: [], csrfHeader: [] }]
       parameters: [{ $ref: '#/components/parameters/IfMatch' }]
       requestBody:
@@ -225,7 +254,14 @@ paths:
       operationId: replaceConnectionCredential
       summary: Replace connection credentials
       security: [{ sessionCookie: [], csrfHeader: [], idempotencyKey: [] }]
-      description: Secret is accepted once over authenticated TLS and is never returned or logged.
+      description: |
+        Secret material is accepted once over the authenticated session and
+        trusted transport, passed directly to the platform credential provider,
+        and never returned, logged, written to SQLite or included in diagnostics.
+        Password credentials use PasswordCredential. SFTP key credentials use
+        PrivateKeyCredential with a separate optional passphrase. The engine
+        validates key parsing and protocol compatibility before replacing the
+        existing credential; failed replacement preserves the old credential.
       requestBody:
         required: true
         content:
@@ -253,6 +289,8 @@ paths:
       tags: [Connections]
       operationId: testConnection
       summary: Test a remote connection
+      description: Uses the engine-enforced outbound destination policy documented on connection creation. Validate all resolved A/AAAA answers, pin the approved destination for this attempt, revalidate on reconnect, and validate FTP/FTPS passive data endpoints independently. A policy rejection must fail closed and return a stable destination-policy error without opening a socket.
+      x-transferiq-egress-policy: enforced-by-engine-before-each-socket
       security: [{ sessionCookie: [], csrfHeader: [], idempotencyKey: [] }]
       requestBody:
         required: false
@@ -326,8 +364,18 @@ paths:
       tags: [Files]
       operationId: registerFilesystemRoot
       summary: Register a filesystem root
-      x-transferiq-access: trusted-local-administration
-      security: [{ localAdminSession: [], csrfHeader: [], idempotencyKey: [] }]
+      x-transferiq-access: local-engine-interactive-owner-session
+      security: [{ sessionCookie: [], csrfHeader: [], idempotencyKey: [] }]
+      description: |
+        Local filesystem roots can only be registered by an owner session
+        established through the engine's trusted local pairing flow on a
+        desktop-local engine. The engine must verify its deployment mode and
+        server-side session capability; loopback address or Origin alone is
+        never authentication. The selection_handle must originate from the
+        engine's native OS directory picker and is short-lived, single-use,
+        owner-bound and opaque. Remote-engine deployments cannot use this
+        endpoint to expose the remote host filesystem; those roots are
+        provisioned by the host operator outside the PWA.
       requestBody:
         required: true
         content:
@@ -346,8 +394,9 @@ paths:
       tags: [Files]
       operationId: updateFilesystemRoot
       summary: Update a filesystem root
-      x-transferiq-access: trusted-local-administration
-      security: [{ localAdminSession: [], csrfHeader: [] }]
+      x-transferiq-access: local-engine-interactive-owner-session
+      security: [{ sessionCookie: [], csrfHeader: [] }]
+      description: Root changes are limited to the desktop-local engine and a server-verified local-pairing owner session; loopback or Origin checks are supplementary, never authentication.
       parameters: [{ $ref: '#/components/parameters/IfMatch' }]
       requestBody:
         required: true
@@ -684,11 +733,6 @@ components:
       in: cookie
       name: tq_session
       description: Opaque HttpOnly session cookie; raw token is never returned in JSON.
-    localAdminSession:
-      type: apiKey
-      in: cookie
-      name: tq_local_admin
-      description: Separate trusted local-administration session; exact mechanism remains a platform design decision.
     csrfHeader:
       type: apiKey
       in: header
@@ -829,7 +873,480 @@ components:
       properties:
         display_name: { type: string, maxLength: 80 }
         password: { type: string, minLength: 12, maxLength: 256, writeOnly: true }
-        setup_proof: { type: string, minLength: 32, maxLength: 512, writeOnly: true }
+        setup_proof:
+          type: string
+          minLength: 43
+          maxLength: 43
+          pattern: '^[A-Za-z0-9_-]{43}
+    LoginRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        password: { type: string, minLength: 1, maxLength: 256, writeOnly: true }
+      required: [password]
+    PasswordChangeRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        current_password: { type: string, minLength: 1, maxLength: 256, writeOnly: true }
+        new_password: { type: string, minLength: 12, maxLength: 256, writeOnly: true }
+        expected_version: { type: integer, minimum: 1 }
+      required: [current_password, new_password, expected_version]
+    OwnerSessionResponse:
+      type: object
+      properties:
+        data:
+          type: object
+          properties:
+            owner: { $ref: '#/components/schemas/OwnerSummary' }
+            session: { $ref: '#/components/schemas/SessionSummary' }
+          required: [owner, session]
+        meta: { $ref: '#/components/schemas/ResponseMeta' }
+      required: [data, meta]
+    OwnerSummary:
+      type: object
+      properties:
+        display_name: { type: string }
+        version: { type: integer }
+      required: [display_name, version]
+    SessionSummary:
+      type: object
+      properties:
+        created_at: { type: string, format: date-time }
+        idle_expires_at: { type: string, format: date-time }
+        absolute_expires_at: { type: string, format: date-time }
+        reauthentication_required: { type: boolean }
+      required: [created_at, idle_expires_at, absolute_expires_at, reauthentication_required]
+    ConnectionCreateRequest:
+      type: object
+      additionalProperties: false
+      description: Creates a non-secret connection profile. Credentials are added separately through the credential endpoint.
+      properties:
+        name: { type: string, minLength: 1, maxLength: 120 }
+        protocol: { type: string, enum: [ftp, ftps_explicit, sftp] }
+        host:
+          type: string
+          minLength: 1
+          maxLength: 253
+          description: Hostname or IP literal. The engine applies the outbound destination policy before every connection attempt.
+        port: { type: integer, minimum: 1, maximum: 65535 }
+        username: { type: string, minLength: 1, maxLength: 256 }
+        trust:
+          type: object
+          additionalProperties: false
+          properties:
+            host_key_policy: { type: string, enum: [known_hosts] }
+        options:
+          type: object
+          properties:
+            connect_timeout_ms: { type: integer, minimum: 1000, maximum: 120000, default: 15000 }
+      required: [name, protocol, host, port, username]
+    ConnectionPatchRequest:
+      type: object
+      additionalProperties: false
+      minProperties: 1
+      properties:
+        name: { type: string, minLength: 1, maxLength: 120 }
+        host: { type: string, minLength: 1, maxLength: 253 }
+        port: { type: integer, minimum: 1, maximum: 65535 }
+        username: { type: string, minLength: 1, maxLength: 256 }
+        options: { type: object }
+    CredentialReplaceRequest:
+      oneOf:
+        - $ref: '#/components/schemas/PasswordCredential'
+        - $ref: '#/components/schemas/PrivateKeyCredential'
+      discriminator:
+        propertyName: method
+        mapping:
+          password: '#/components/schemas/PasswordCredential'
+          private_key: '#/components/schemas/PrivateKeyCredential'
+    PasswordCredential:
+      type: object
+      additionalProperties: false
+      properties:
+        method: { const: password }
+        password: { type: string, minLength: 1, maxLength: 4096, writeOnly: true }
+      required: [method, password]
+    PrivateKeyCredential:
+      type: object
+      additionalProperties: false
+      description: Private key material and its optional passphrase are distinct secrets. PEM text is UTF-8 encoded; accepted key formats are OpenSSH private key and encrypted or unencrypted PKCS#8 PEM. Public keys and certificates are not accepted in this field.
+      properties:
+        method: { const: private_key }
+        private_key_pem: { type: string, minLength: 64, maxLength: 65536, writeOnly: true }
+        passphrase: { type: [string, 'null'], maxLength: 4096, writeOnly: true }
+      required: [method, private_key_pem]
+    CredentialStatus:
+      type: object
+      properties:
+        data:
+          type: object
+          properties:
+            secret_configured: { type: boolean }
+            credential_updated_at: { type: string, format: date-time }
+          required: [secret_configured]
+      required: [data]
+    ConnectionTestRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        timeout_ms: { type: integer, minimum: 1000, maximum: 120000 }
+        mode: { type: string, enum: [connect_only, authenticate_and_list], default: authenticate_and_list }
+    Connection:
+      type: object
+      properties:
+        id: { type: string }
+        name: { type: string }
+        protocol: { type: string, enum: [ftp, ftps_explicit, sftp] }
+        host: { type: string }
+        port: { type: integer }
+        username: { type: string }
+        authentication_method: { type: string }
+        secret_configured: { type: boolean }
+        trust: { $ref: '#/components/schemas/TrustSummary' }
+        options: { type: object }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+        version: { type: integer }
+      required: [id, name, protocol, host, port, username, authentication_method, secret_configured, created_at, updated_at, version]
+    ConnectionResponse:
+      type: object
+      properties:
+        data: { $ref: '#/components/schemas/Connection' }
+        meta: { $ref: '#/components/schemas/ResponseMeta' }
+      required: [data, meta]
+    ConnectionListResponse:
+      type: object
+      properties:
+        data: { type: array, items: { $ref: '#/components/schemas/Connection' } }
+        page: { $ref: '#/components/schemas/Page' }
+        meta: { $ref: '#/components/schemas/ResponseMeta' }
+      required: [data, page, meta]
+    TrustSummary:
+      type: object
+      properties:
+        host_key_policy: { type: string, enum: [known_hosts] }
+        trusted_fingerprints: { type: array, items: { type: string } }
+        certificate_validation: { type: string, enum: [system_trust_required, not_applicable] }
+      required: [trusted_fingerprints]
+    SshHostKeyTrustRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        host: { type: string }
+        port: { type: integer, minimum: 1, maximum: 65535 }
+        algorithm: { type: string, maxLength: 64 }
+        public_key: { type: string, maxLength: 16384 }
+        sha256_fingerprint: { type: string, minLength: 20, maxLength: 128 }
+        expected_connection_version: { type: integer, minimum: 1 }
+      required: [host, port, algorithm, public_key, sha256_fingerprint, expected_connection_version]
+    RootCreateRequest:
+      type: object
+      additionalProperties: false
+      description: The selection handle is issued only by the engine-native OS directory picker, is short-lived, single-use and owner-bound; clients cannot submit arbitrary absolute paths.
+      properties:
+        display_name: { type: string, minLength: 1, maxLength: 120 }
+        selection_handle: { type: string, minLength: 32, maxLength: 512, writeOnly: true }
+        permissions:
+          type: array
+          uniqueItems: true
+          items: { type: string, enum: [browse, read, write, rename, delete] }
+      required: [display_name, selection_handle, permissions]
+    RootPatchRequest:
+      type: object
+      additionalProperties: false
+      minProperties: 1
+      properties:
+        display_name: { type: string, minLength: 1, maxLength: 120 }
+        permissions:
+          type: array
+          uniqueItems: true
+          items: { type: string, enum: [browse, read, write, rename, delete] }
+        enabled: { type: boolean }
+    FilesystemRoot:
+      type: object
+      properties:
+        id: { type: string }
+        display_name: { type: string }
+        permissions: { type: array, items: { type: string } }
+        enabled: { type: boolean }
+        availability: { type: string, enum: [available, unavailable, unknown] }
+        version: { type: integer }
+      required: [id, display_name, permissions, enabled, availability, version]
+    RootResponse:
+      type: object
+      properties:
+        data: { $ref: '#/components/schemas/FilesystemRoot' }
+        meta: { $ref: '#/components/schemas/ResponseMeta' }
+      required: [data, meta]
+    RootListResponse:
+      type: object
+      properties:
+        data: { type: array, items: { $ref: '#/components/schemas/FilesystemRoot' } }
+        meta: { $ref: '#/components/schemas/ResponseMeta' }
+      required: [data, meta]
+    DirectoryEntry:
+      type: object
+      properties:
+        name: { type: string }
+        kind: { type: string, enum: [file, directory, symlink, other] }
+        size_bytes: { type: [integer, 'null'], minimum: 0 }
+        modified_at: { type: [string, 'null'], format: date-time }
+        permissions: { type: [string, 'null'] }
+        capabilities: { type: array, items: { type: string } }
+      required: [name, kind, size_bytes, modified_at, permissions, capabilities]
+    DirectoryListingResponse:
+      type: object
+      properties:
+        data:
+          type: object
+          properties:
+            path: { type: string }
+            entries: { type: array, items: { $ref: '#/components/schemas/DirectoryEntry' } }
+          required: [path, entries]
+        page: { $ref: '#/components/schemas/Page' }
+        meta: { $ref: '#/components/schemas/ResponseMeta' }
+      required: [data, page, meta]
+    FileOperationRequest:
+      oneOf:
+        - type: object
+          additionalProperties: false
+          properties:
+            action: { const: create_directory }
+            root_id: { type: string }
+            parent_relative_path: { type: string, maxLength: 4096 }
+            new_name: { type: string, minLength: 1, maxLength: 255 }
+          required: [action, root_id, parent_relative_path, new_name]
+        - type: object
+          additionalProperties: false
+          properties:
+            action: { const: rename }
+            root_id: { type: string }
+            source_relative_path: { type: string, minLength: 1, maxLength: 4096 }
+            destination_parent_relative_path: { type: string, maxLength: 4096 }
+            new_name: { type: string, minLength: 1, maxLength: 255 }
+            expected_source_identity: { type: string, minLength: 1, maxLength: 512 }
+          required: [action, root_id, source_relative_path, destination_parent_relative_path, new_name, expected_source_identity]
+        - type: object
+          additionalProperties: false
+          properties:
+            action: { const: delete }
+            root_id: { type: string }
+            target_relative_path: { type: string, minLength: 1, maxLength: 4096 }
+            expected_target_identity: { type: string, minLength: 1, maxLength: 512 }
+            recursive: { const: false }
+          required: [action, root_id, target_relative_path, expected_target_identity]
+    TransferEndpoint:
+      oneOf:
+        - type: object
+          additionalProperties: false
+          properties:
+            kind: { const: local }
+            root_id: { type: string }
+            path: { type: string, maxLength: 4096 }
+          required: [kind, root_id, path]
+        - type: object
+          additionalProperties: false
+          properties:
+            kind: { const: remote }
+            connection_id: { type: string }
+            path: { type: string, maxLength: 4096 }
+          required: [kind, connection_id, path]
+    TransferCreateRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        operation: { type: string, enum: [copy] }
+        direction: { type: string, enum: [upload, download] }
+        source: { $ref: '#/components/schemas/TransferEndpoint' }
+        destination: { $ref: '#/components/schemas/TransferEndpoint' }
+        conflict_policy: { type: string, enum: [ask, overwrite, skip, rename] }
+        verification:
+          type: object
+          properties:
+            mode: { type: string, enum: [none, size, checksum] }
+          required: [mode]
+      required: [operation, direction, source, destination, conflict_policy, verification]
+    TransferState:
+      type: string
+      enum: [QUEUED, VALIDATING, CONNECTING, TRANSFERRING, VERIFYING, FINALISING, COMPLETED, RETRY_WAIT, PAUSED, CANCEL_REQUESTED, CANCELLED, FAILED, NEEDS_ATTENTION]
+    Transfer:
+      type: object
+      properties:
+        id: { type: string }
+        operation: { type: string }
+        direction: { type: string, enum: [upload, download] }
+        source: { $ref: '#/components/schemas/TransferEndpoint' }
+        destination: { $ref: '#/components/schemas/TransferEndpoint' }
+        state: { $ref: '#/components/schemas/TransferState' }
+        state_version: { type: integer, minimum: 1 }
+        attempt_number: { type: integer, minimum: 0 }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+        started_at: { type: [string, 'null'], format: date-time }
+        finished_at: { type: [string, 'null'], format: date-time }
+        bytes_confirmed: { type: integer, minimum: 0 }
+        total_bytes: { type: [integer, 'null'], minimum: 0 }
+        bytes_per_second: { type: [number, 'null'], minimum: 0 }
+        eta_seconds: { type: [integer, 'null'], minimum: 0 }
+        verification: { type: object }
+        conflict: { type: [object, 'null'] }
+        error: { type: [object, 'null'] }
+        capabilities_used: { type: array, items: { type: string } }
+      required: [id, operation, direction, source, destination, state, state_version, attempt_number, created_at, updated_at, bytes_confirmed, capabilities_used]
+    TransferResponse:
+      type: object
+      properties:
+        data: { $ref: '#/components/schemas/Transfer' }
+        meta: { $ref: '#/components/schemas/ResponseMeta' }
+      required: [data, meta]
+    TransferListResponse:
+      type: object
+      properties:
+        data: { type: array, items: { $ref: '#/components/schemas/Transfer' } }
+        page: { $ref: '#/components/schemas/Page' }
+        meta: { $ref: '#/components/schemas/ResponseMeta' }
+      required: [data, page, meta]
+    TransferCommandRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        expected_state_version: { type: integer, minimum: 1 }
+        reason: { type: string, maxLength: 256 }
+        resolution: { type: string, enum: [overwrite, skip, rename] }
+        expected_destination_identity: { type: string, maxLength: 512 }
+      required: [expected_state_version]
+    TransferCommandResponse:
+      type: object
+      properties:
+        data:
+          type: object
+          properties:
+            transfer_id: { type: string }
+            command_id: { type: string }
+            accepted: { const: true }
+            state: { $ref: '#/components/schemas/TransferState' }
+            state_version: { type: integer }
+            command_status: { type: string, enum: [pending, completed, rejected] }
+          required: [transfer_id, command_id, accepted, state, state_version, command_status]
+        meta: { $ref: '#/components/schemas/ResponseMeta' }
+      required: [data, meta]
+    Attempt:
+      type: object
+      properties:
+        id: { type: string }
+        attempt_number: { type: integer }
+        state: { $ref: '#/components/schemas/TransferState' }
+        started_at: { type: [string, 'null'], format: date-time }
+        ended_at: { type: [string, 'null'], format: date-time }
+        bytes_confirmed: { type: integer, minimum: 0 }
+        failure_code: { type: [string, 'null'] }
+        failure_detail_redacted: { type: [string, 'null'] }
+      required: [id, attempt_number, state, bytes_confirmed]
+    AttemptListResponse:
+      type: object
+      properties:
+        data: { type: array, items: { $ref: '#/components/schemas/Attempt' } }
+        page: { $ref: '#/components/schemas/Page' }
+        meta: { $ref: '#/components/schemas/ResponseMeta' }
+      required: [data, page, meta]
+    JobEvent:
+      type: object
+      properties:
+        event_id: { type: string }
+        sequence: { type: integer }
+        type: { type: string }
+        occurred_at: { type: string, format: date-time }
+        resource_version: { type: integer }
+        payload: { type: object }
+      required: [event_id, sequence, type, occurred_at, resource_version, payload]
+    JobEventListResponse:
+      type: object
+      properties:
+        data: { type: array, items: { $ref: '#/components/schemas/JobEvent' } }
+        page: { $ref: '#/components/schemas/Page' }
+        meta: { $ref: '#/components/schemas/ResponseMeta' }
+      required: [data, page, meta]
+    Page:
+      type: object
+      properties:
+        limit: { type: integer, minimum: 1, maximum: 200 }
+        next_cursor: { type: [string, 'null'] }
+      required: [limit, next_cursor]
+    AsyncOperationResponse:
+      type: object
+      properties:
+        data:
+          type: object
+          properties:
+            id: { type: string }
+            state: { type: string, enum: [QUEUED, RUNNING, COMPLETED, FAILED, NEEDS_ATTENTION] }
+            created_at: { type: string, format: date-time }
+            updated_at: { type: string, format: date-time }
+            result: { type: [object, 'null'] }
+            error: { type: [object, 'null'] }
+            download_url: { type: [string, 'null'], format: uri-reference }
+          required: [id, state, created_at, updated_at]
+        meta: { $ref: '#/components/schemas/ResponseMeta' }
+      required: [data, meta]
+    SettingsPatchRequest:
+      type: object
+      additionalProperties: false
+      minProperties: 1
+      properties:
+        theme: { type: string, enum: [system, light, dark] }
+        layout_density: { type: string, enum: [comfortable, compact] }
+        default_conflict_policy: { type: string, enum: [ask, overwrite, skip, rename] }
+        display_units: { type: string, enum: [bytes, decimal, binary] }
+        notifications_enabled: { type: boolean }
+    SettingsResponse:
+      type: object
+      properties:
+        data:
+          type: object
+          properties:
+            preferences: { type: object }
+            version: { type: integer }
+          required: [preferences, version]
+        meta: { $ref: '#/components/schemas/ResponseMeta' }
+      required: [data, meta]
+    EngineStatusResponse:
+      type: object
+      properties:
+        data:
+          type: object
+          properties:
+            version: { type: string }
+            uptime_seconds: { type: integer, minimum: 0 }
+            ready: { type: boolean }
+            workers_active: { type: integer, minimum: 0 }
+            workers_queued: { type: integer, minimum: 0 }
+            workers_limit: { type: integer, minimum: 1 }
+            storage_ready: { type: boolean }
+            capabilities: { type: array, items: { type: string } }
+          required: [version, uptime_seconds, ready, workers_active, workers_queued, workers_limit, storage_ready, capabilities]
+        meta: { $ref: '#/components/schemas/ResponseMeta' }
+      required: [data, meta]
+    Diagnostic:
+      type: object
+      properties:
+        id: { type: string }
+        occurred_at: { type: string, format: date-time }
+        severity: { type: string, enum: [debug, info, warning, error] }
+        code: { type: string }
+        message: { type: string, maxLength: 2048 }
+        request_id: { type: [string, 'null'] }
+      required: [id, occurred_at, severity, code, message]
+    DiagnosticListResponse:
+      type: object
+      properties:
+        data: { type: array, items: { $ref: '#/components/schemas/Diagnostic' } }
+        page: { $ref: '#/components/schemas/Page' }
+        meta: { $ref: '#/components/schemas/ResponseMeta' }
+      required: [data, page, meta]
+
+          writeOnly: true
+          description: One-time 256-bit random base64url setup capability issued out of band by the engine; five-minute expiry and atomic single-use consumption.
       required: [password, setup_proof]
     LoginRequest:
       type: object
@@ -873,27 +1390,27 @@ components:
     ConnectionCreateRequest:
       type: object
       additionalProperties: false
+      description: Creates a non-secret connection profile. Credentials are added separately through the credential endpoint.
       properties:
         name: { type: string, minLength: 1, maxLength: 120 }
         protocol: { type: string, enum: [ftp, ftps_explicit, sftp] }
-        host: { type: string, minLength: 1, maxLength: 253 }
+        host:
+          type: string
+          minLength: 1
+          maxLength: 253
+          description: Hostname or IP literal. The engine applies the outbound destination policy before every connection attempt.
         port: { type: integer, minimum: 1, maximum: 65535 }
         username: { type: string, minLength: 1, maxLength: 256 }
-        authentication:
-          type: object
-          properties:
-            method: { type: string, enum: [password, private_key] }
-            secret: { type: string, minLength: 1, maxLength: 16384, writeOnly: true }
-          required: [method, secret]
         trust:
           type: object
+          additionalProperties: false
           properties:
             host_key_policy: { type: string, enum: [known_hosts] }
         options:
           type: object
           properties:
             connect_timeout_ms: { type: integer, minimum: 1000, maximum: 120000, default: 15000 }
-      required: [name, protocol, host, port, username, authentication]
+      required: [name, protocol, host, port, username]
     ConnectionPatchRequest:
       type: object
       additionalProperties: false
@@ -905,12 +1422,30 @@ components:
         username: { type: string, minLength: 1, maxLength: 256 }
         options: { type: object }
     CredentialReplaceRequest:
+      oneOf:
+        - $ref: '#/components/schemas/PasswordCredential'
+        - $ref: '#/components/schemas/PrivateKeyCredential'
+      discriminator:
+        propertyName: method
+        mapping:
+          password: '#/components/schemas/PasswordCredential'
+          private_key: '#/components/schemas/PrivateKeyCredential'
+    PasswordCredential:
       type: object
       additionalProperties: false
       properties:
-        method: { type: string, enum: [password, private_key] }
-        secret: { type: string, minLength: 1, maxLength: 16384, writeOnly: true }
-      required: [method, secret]
+        method: { const: password }
+        password: { type: string, minLength: 1, maxLength: 4096, writeOnly: true }
+      required: [method, password]
+    PrivateKeyCredential:
+      type: object
+      additionalProperties: false
+      description: Private key material and its optional passphrase are distinct secrets. PEM text is UTF-8 encoded; accepted key formats are OpenSSH private key and encrypted or unencrypted PKCS#8 PEM. Public keys and certificates are not accepted in this field.
+      properties:
+        method: { const: private_key }
+        private_key_pem: { type: string, minLength: 64, maxLength: 65536, writeOnly: true }
+        passphrase: { type: [string, 'null'], maxLength: 4096, writeOnly: true }
+      required: [method, private_key_pem]
     CredentialStatus:
       type: object
       properties:
