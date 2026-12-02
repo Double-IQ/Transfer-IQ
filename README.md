@@ -1791,21 +1791,23 @@ The plan defines an isolated test harness using temporary databases/filesystems,
 
 **Security gate:** No security implementation or passing acceptance test is claimed. The tests must be implemented against the real engine, run in CI and pass before authentication, filesystem or connection security can be marked complete.
 
-#### 2.6 WebSocket event contract (provisional)
+#### 2.6 WebSocket event contract (2026-12-02)
 
-Proposed authenticated endpoint: /api/v1/events. Authentication must use the approved same-origin session mechanism; do not place access tokens in query strings.
+**Status:** DETAILED DESIGN BASELINE — protocol, synchronization and recovery rules are documented in `api/EVENTS.md`; no WebSocket server/client implementation or runtime tests are claimed.
 
-Event envelope: event_id, type, occurred_at (UTC), resource_id, resource_version and an allow-listed non-secret payload.
+- Endpoint: same-origin GET /api/v1/events, cookie-authenticated with the `__Host-tq_session` session and exact Origin/Host validation.
+- Negotiated subprotocol: `transferiq.v1`. No tokens or credentials in query strings or subprotocol values.
+- Event envelope: schema version, unique event ID, owner-scoped durable cursor (null for ephemeral events), durability class, event type, UTC timestamp, resource identity/version and an allow-listed payload.
+- Initial event types: engine.status, connection.status, transfer.created, transfer.state_changed, transfer.progress, transfer.completed, transfer.failed and diagnostic.notice.
+- Initial synchronization uses a server-issued snapshot barrier cursor. The client fetches authoritative REST snapshots, acknowledges snapshot completion, then receives durable events after the barrier.
+- Reconnect replays retained durable events after the last applied cursor. Expired cursors require a full snapshot resynchronization. Resource versions make duplicates safe; ephemeral progress is not replayed.
+- Durable event records and state changes commit atomically; publication occurs only after commit. The event publisher must retry after failure and must not silently drop durable events.
+- Progress events are ephemeral, bounded and coalesced. Backpressure drops/coalesces progress first; durable events are replayed or the connection is forced to resynchronize.
+- Session expiry/revocation closes the socket. Heartbeats, size limits, subscription filters, close codes and redaction rules are specified in api/EVENTS.md.
+- No transfer/file/connection mutation commands are accepted over WebSocket; all mutations remain on the authenticated REST API.
+- Required acceptance tests EVT-01–EVT-12 cover handshake, owner isolation, commit-before-publish, snapshot barriers, replay, backpressure and payload redaction.
 
-Initial event types: engine.status, connection.status, transfer.created, transfer.state_changed, transfer.progress, transfer.completed, transfer.failed and diagnostic.notice.
-
-Rules:
-- Authorise every subscription and event against the active owner/session.
-- Publish only after the corresponding database transaction commits.
-- Progress events may be coalesced/throttled; durable state changes must remain recoverable from the authoritative snapshot.
-- On reconnect, obtain a fresh snapshot and event cursor; if replay is unavailable or a version gap is detected, refresh affected resources.
-- Expired/revoked sessions close the socket. Heartbeats detect dead connections but do not substitute for session revalidation.
-- Never include credentials, provider-internal secret references, private key data or unrestricted remote listings in general engine events.
+**Data-model dependency:** durable stream cursors must be allocated transactionally and remain ordered per owner across engine restarts. The SQLite schema in §2.7A must be reconciled with this requirement before P2.4 is marked complete.
 
 #### 2.7 Data ownership and transaction boundaries
 
@@ -1819,7 +1821,7 @@ Keep the existing proposed entities, with these relationships and rules:
 - Settings are owner-scoped unless explicitly classified as engine deployment configuration.
 - Sessions store only token hashes and lifecycle metadata. Secret-store records are separate from SQLite.
 - Use foreign keys and constraints. State transition + version + audit metadata commit atomically. Worker progress is version/lease checked.
-- Do not introduce a separate event-sourcing platform or message broker for v1 without measured need. SQLite plus transactional records/outbox-style publication is the simpler candidate; exact event durability/replay remains open.
+- Do not introduce a separate event-sourcing platform or message broker for v1 without measured need. SQLite plus transactional event records/outbox-style publication is the simpler candidate. The WebSocket contract in api/EVENTS.md now requires a durable owner-scoped stream cursor; reconcile the logical tables and migration before implementation.
 
 
 #### 2.7A SQLite persistence schema — entities, constraints and migrations (2026-12-02)
@@ -2789,7 +2791,7 @@ Transfer-IQ/
 | P2.1 | Component responsibilities and dependency boundaries | IN PROGRESS | Initial component ownership/dependency map documented; review against real workflows |
 | P2.2 | Common protocol adapter contract | IN PROGRESS | Capability-based logical interface drafted; refine after independent server interoperability evidence |
 | P2.3 | HTTP API routes, schemas and error contract | IN PROGRESS | OpenAPI consistency decisions incorporated; structural/reference validation, static security-contract checks and Redocly semantic lint passed in GitHub Actions run 46846543004. Only remaining lint warning is the intentional WebSocket 101 upgrade lacking a conventional 2xx response; runtime/browser tests and final contract review remain |
-| P2.4 | WebSocket events and reconnect contract | IN PROGRESS | Authenticated event envelope, committed-event rule and snapshot-first recovery drafted; replay mechanism remains open |
+| P2.4 | WebSocket events and reconnect contract | IN PROGRESS | Detailed subprotocol, owner-scoped durable cursor, snapshot barrier, replay/resync, ephemeral progress and backpressure contract documented in api/EVENTS.md; implement EVT-01–EVT-12 and reconcile SQLite cursor schema |
 | P2.5 | Data model and entity relationships | IN PROGRESS | Logical schema and concrete baseline DDL drafted in §§2.7A–2.7B; resolve composite owner/job/attempt/lease constraints, then execute migration and recovery tests |
 | P2.6 | Transfer state machine and legal transitions | IN PROGRESS | API command mapping in §2.5A and worker pause/cancel/finalisation acknowledgement in §2.5B; complete edge-case transition review |
 | P2.7 | Local and remote trust boundaries | RESEARCHING | Phase 1 architecture/security research incorporated; validate with browser and deployment tests |
