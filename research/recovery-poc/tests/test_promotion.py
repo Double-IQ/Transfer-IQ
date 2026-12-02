@@ -210,7 +210,7 @@ def test_invalid_journal_digest_fails_closed(tmp_path: Path) -> None:
         recover_interrupted_promotion(root)
 
 
-@pytest.mark.parametrize("version", ["db-", "db-../escape", "db-..\\\\escape"])
+@pytest.mark.parametrize("version", ["db-", "db-../escape", "db-..\\\\escape", "db-\\x00bad", "db-" + "x" * 65])
 def test_invalid_version_identifiers_are_rejected(
     tmp_path: Path, version: str
 ) -> None:
