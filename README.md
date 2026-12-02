@@ -3244,3 +3244,8 @@ Added `research/transfer-notifications-and-alerts.md` defining durable in-app ac
 ## Engine diagnostics, logging and observability
 
 Added `research/engine-diagnostics-and-observability.md` defining separate liveness/readiness dimensions, structured redacted logging, safe user-controlled diagnostic bundles, bounded metrics/tracing, retention, correlation IDs and DG-01–DG-18 acceptance tests. This is a design contract only; no production observability stack is claimed.
+
+
+## Transfer history, audit trail and retention
+
+Added `research/transfer-history-and-audit.md` defining separate job history, operational events, security audit records and diagnostic logs; owner-scoped access, append-oriented audit semantics, safe export, bounded retention cleanup, UTC ordering and HA-01–HA-15 acceptance tests. The design explicitly avoids claiming local SQLite audit data is tamper-proof. No production history/audit subsystem is claimed.
