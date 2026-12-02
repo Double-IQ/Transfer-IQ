@@ -1807,7 +1807,7 @@ The plan defines an isolated test harness using temporary databases/filesystems,
 - No transfer/file/connection mutation commands are accepted over WebSocket; all mutations remain on the authenticated REST API.
 - Required acceptance tests EVT-01–EVT-12 cover handshake, owner isolation, commit-before-publish, snapshot barriers, replay, backpressure and payload redaction.
 
-**Data-model dependency:** durable stream cursors must be allocated transactionally and remain ordered per owner across engine restarts. The SQLite schema in §2.7A must be reconciled with this requirement before P2.4 is marked complete.
+**Data-model alignment:** §§2.7A–2.7B now define owners.event_sequence, the canonical engine_events log, transfer-specific job_events index and transactional event_outbox. Durable cursor allocation is atomic with resource state changes; the cursor is owner-bound and HMAC-authenticated. Migration, retention, restart and replay tests remain outstanding.
 
 #### 2.7 Data ownership and transaction boundaries
 
