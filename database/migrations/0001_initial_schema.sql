@@ -1,10 +1,12 @@
 PRAGMA foreign_keys = ON;
 
 CREATE TABLE schema_migrations (
-    version             INTEGER PRIMARY KEY,
-    name                TEXT NOT NULL UNIQUE,
-    checksum            TEXT NOT NULL,
-    applied_at          INTEGER NOT NULL CHECK (applied_at > 0)
+    version             INTEGER PRIMARY KEY CHECK (version > 0),
+    name                TEXT NOT NULL UNIQUE CHECK (length(name) BETWEEN 1 AND 160),
+    checksum            TEXT NOT NULL
+                        CHECK (length(checksum) = 64 AND checksum NOT GLOB '*[^0-9a-f]*'),
+    applied_at          INTEGER NOT NULL CHECK (applied_at > 0),
+    engine_version      TEXT NOT NULL CHECK (length(engine_version) BETWEEN 1 AND 64)
 );
 
 CREATE TABLE engine_metadata (
