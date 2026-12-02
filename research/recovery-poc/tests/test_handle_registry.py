@@ -665,3 +665,79 @@ connection.close()
             worker.stdout.close()
         if worker.stderr:
             worker.stderr.close()
+
+
+
+def test_restore_coordinator_checkpoints_active_wal_after_worker_shutdown(tmp_path: Path) -> None:
+    root, old_source, new_source = tmp_path / "store", tmp_path / "old.sqlite", tmp_path / "new.sqlite"
+    make_db(old_source, "old")
+    make_db(new_source, "new")
+    promote_database(root, "db-old", old_source)
+    old_path = active_database(root)
+    with sqlite3.connect(old_path) as connection:
+        connection.execute("PRAGMA journal_mode=WAL")
+        connection.execute("PRAGMA wal_autocheckpoint=0")
+        connection.execute("INSERT INTO marker VALUES ('committed-before-restore')")
+        connection.commit()
+    wal_path = Path(str(old_path) + "-wal")
+    assert wal_path.exists() and wal_path.stat().st_size > 0
+
+    coordinator = RestoreCoordinator(tmp_path / "engine.lock", DatabaseHandleRegistry())
+    promoted = coordinator.restore(
+        root, "db-new", new_source,
+        stop_workers=lambda timeout: True,
+        wait_external_handles_closed=lambda timeout: True,
+        timeout=2,
+    )
+    assert read_marker(promoted) == "new"
+    # The coordinator itself performs and verifies the old generation's
+    # TRUNCATE checkpoint before it changes the active pointer.
+    with sqlite3.connect(old_path) as connection:
+        assert connection.execute(
+            "SELECT value FROM marker WHERE value='committed-before-restore'"
+        ).fetchone()
+
+
+def test_restore_coordinator_fails_closed_when_checkpoint_is_still_busy(tmp_path: Path) -> None:
+    root, old_source, new_source = tmp_path / "store", tmp_path / "old.sqlite", tmp_path / "new.sqlite"
+    make_db(old_source, "old")
+    make_db(new_source, "new")
+    promote_database(root, "db-old", old_source)
+    old_path = active_database(root)
+    writer = sqlite3.connect(old_path, timeout=0.1)
+    reader = sqlite3.connect(old_path, timeout=0.1)
+    try:
+        writer.execute("PRAGMA journal_mode=WAL")
+        writer.execute("PRAGMA wal_autocheckpoint=0")
+        reader.execute("BEGIN")
+        assert reader.execute("SELECT value FROM marker").fetchone()[0] == "old"
+        writer.execute("INSERT INTO marker VALUES ('pending-checkpoint')")
+        writer.commit()
+
+        coordinator = RestoreCoordinator(tmp_path / "engine.lock", DatabaseHandleRegistry())
+        with pytest.raises(RestoreCoordinationError, match="checkpoint was incomplete"):
+            coordinator.restore(
+                root, "db-new", new_source,
+                stop_workers=lambda timeout: True,
+                # Deliberately simulate an incorrect supervisor acknowledgement:
+                # the real SQLite checkpoint must independently catch the reader.
+                wait_external_handles_closed=lambda timeout: True,
+                timeout=0.1,
+            )
+        assert active_database(root) == old_path
+        assert writer.execute(
+            "SELECT value FROM marker WHERE value='pending-checkpoint'"
+        ).fetchone()
+        reader.rollback()
+        reader.close()
+
+        promoted = coordinator.restore(
+            root, "db-new", new_source,
+            stop_workers=lambda timeout: True,
+            wait_external_handles_closed=lambda timeout: True,
+            timeout=2,
+        )
+        assert read_marker(promoted) == "new"
+    finally:
+        reader.close()
+        writer.close()
