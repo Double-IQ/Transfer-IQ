@@ -321,3 +321,85 @@ def test_online_wal_backup_can_be_promoted_as_standalone_database(tmp_path: Path
         assert not Path(str(promoted) + "-shm").exists()
     finally:
         source.close()
+
+
+def test_killed_process_after_version_publish_keeps_old_database(
+    tmp_path: Path,
+) -> None:
+    root = tmp_path / "store"
+    first = tmp_path / "first.sqlite"
+    second = tmp_path / "second.sqlite"
+    make_database(first, "old")
+    make_database(second, "new")
+    promote_database(root, "db-one", first)
+
+    signal = tmp_path / "published"
+    child_code = """
+import os, sys, time
+from pathlib import Path
+import promotion
+root, candidate, signal = map(Path, sys.argv[1:4])
+original = promotion.os.replace
+def intercepted(source, destination):
+    original(source, destination)
+    if Path(destination).name == "db-two" and Path(source).name.startswith(".staging-"):
+        signal.write_text("published", encoding="utf-8")
+        while True:
+            time.sleep(1)
+promotion.os.replace = intercepted
+promotion.promote_database(root, "db-two", candidate)
+"""
+    env = os.environ.copy()
+    source_root = Path(__file__).resolve().parents[1]
+    env["PYTHONPATH"] = str(source_root) + os.pathsep + env.get("PYTHONPATH", "")
+    child = subprocess.Popen(
+        [sys.executable, "-c", child_code, str(root), str(second), str(signal)],
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env,
+    )
+    try:
+        deadline = time.monotonic() + 15
+        while not signal.exists() and time.monotonic() < deadline:
+            if child.poll() is not None:
+                stdout, stderr = child.communicate()
+                pytest.fail(f"child exited before version publication: {stdout} {stderr}")
+            time.sleep(0.05)
+        assert signal.exists(), "child did not reach version publication"
+        child.kill()
+        child.wait(timeout=10)
+    finally:
+        if child.poll() is None:
+            child.kill()
+            child.wait(timeout=10)
+        if child.stdout:
+            child.stdout.close()
+        if child.stderr:
+            child.stderr.close()
+
+    assert (root / "db-two" / "database.sqlite").exists()
+    recovered = recover_interrupted_promotion(root)
+    assert marker(recovered) == "old"
+    assert not (root / "db-two").exists()
+
+
+def test_active_database_rejects_symlinked_version_directory(tmp_path: Path) -> None:
+    root = tmp_path / "store"
+    first = tmp_path / "first.sqlite"
+    outside = tmp_path / "outside"
+    make_database(first, "old")
+    make_database(outside / "database.sqlite", "outside") if outside.exists() else None
+    outside.mkdir(exist_ok=True)
+    external_db = outside / "database.sqlite"
+    if not external_db.exists():
+        make_database(external_db, "outside")
+    root.mkdir()
+    try:
+        (root / "db-one").symlink_to(outside, target_is_directory=True)
+    except OSError:
+        pytest.skip("directory symlinks are unavailable on this runner")
+    import hashlib
+    digest = hashlib.sha256(external_db.read_bytes()).hexdigest()
+    (root / "active.json").write_text(
+        json.dumps({"version": "db-one", "sha256": digest}), encoding="utf-8"
+    )
+    with pytest.raises(PromotionError, match="symlinks"):
+        active_database(root)
