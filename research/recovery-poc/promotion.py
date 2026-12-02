@@ -161,7 +161,14 @@ def _read_metadata_json(root: Path, filename: str, label: str) -> dict:
         # On POSIX, reject symlinks atomically at open time rather than relying
         # on a separate lstat() that can race with a path replacement.
         flags |= getattr(os, "O_NOFOLLOW", 0)
-        fd = os.open(path, flags)
+        if os.name == "nt":
+            from windows_paths import open_checked_windows_file
+            fd = open_checked_windows_file(
+                path, access="read", disposition="open_existing",
+                os_flags=os.O_RDONLY | os.O_BINARY,
+            )
+        else:
+            fd = os.open(path, flags)
         if not stat.S_ISREG(os.fstat(fd).st_mode):
             raise PromotionError(f"{label} must be a regular, non-symlink file")
         with os.fdopen(fd, "r", encoding="utf-8") as stream:
