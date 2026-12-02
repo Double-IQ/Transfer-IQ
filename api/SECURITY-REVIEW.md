@@ -88,6 +88,26 @@ The proposed local server uses plain HTTP on loopback while remote mode uses HTT
 
 **Required change:** Define and test separate local and remote cookie profiles, including Secure, HttpOnly, SameSite, Path, expiry, host-only scope and browser behaviour. Prefer a secure local origin strategy where feasible; never fall back to exposing tokens to JavaScript.
 
+## High-priority finding resolution record (2026-12-02)
+
+The five high-priority findings below have been addressed in the **draft contract and architecture decisions**. They are not implementation-verified security controls; all corresponding runtime behaviours remain acceptance-test requirements.
+
+| Finding | Draft resolution | Current contract location |
+|---|---|---|
+| SEC-API-01 — password-change cookie rotation | Password change now returns `200`, a safe owner/session summary and replacement `Set-Cookie`; password update, revocation of other sessions and current-session rotation must be one atomic operation. | `POST /auth/password/change` |
+| SEC-API-02 — local filesystem administration | Removed the placeholder second cookie. Root operations require a server-verified local-pairing owner session and desktop-local deployment mode. A new native OS directory-picker operation issues a short-lived, single-use, owner-bound selection handle. Loopback and Origin checks are supplementary only. Remote-engine roots are provisioned by the host operator, not exposed as arbitrary PWA paths. | `POST /files/roots/selection`, `POST /files/roots`, `PATCH/DELETE /files/roots/{root_id}` |
+| SEC-API-03 — credential payload ambiguity | Connection profile creation no longer accepts credentials. Credential replacement uses a discriminated password or private-key payload; private-key PEM and optional passphrase are separate fields with explicit size/format limits. Secret values remain write-only and must never be returned, logged or stored in SQLite. | `POST /connections/{connection_id}/credential`, `PasswordCredential`, `PrivateKeyCredential` |
+| SEC-API-04 — SSRF/outbound policy | Connection create/update/test contracts now require engine-side validation of all A/AAAA answers, address pinning per attempt, DNS revalidation on reconnect, remote-mode blocking of prohibited address ranges, explicit local-mode LAN opt-in and independent FTP/FTPS passive data-endpoint validation. Fail closed before opening a socket. | `POST/PATCH /connections`, `POST /connections/{connection_id}/test`, outbound policy extension |
+| SEC-API-05 — first-owner setup proof | The engine generates a 256-bit base64url proof, stores only its hash, delivers it once through a trusted local launcher or authenticated remote operator channel, expires it after five minutes, throttles attempts and atomically consumes it. Setup is disabled permanently after owner creation; recovery is separate. | `POST /auth/setup`, `SetupRequest` |
+
+### Runtime acceptance tests still required
+
+- Password change rotates the cookie, revokes all other sessions and remains atomic under concurrent requests and database failure.
+- Remote sessions cannot register, select, modify or disable local filesystem roots; local root selection invokes the OS picker and cannot be forged with a crafted HTTP request, loopback origin or replayed handle.
+- Password and private-key credentials are parsed, replaced and retrieved only through the credential provider; secrets never appear in database files, API responses, logs, crash reports or diagnostic bundles.
+- SSRF tests cover IPv4/IPv6 literals, mixed public/private DNS answers, DNS rebinding, redirects where applicable, reconnects, FTP PASV/EPSV endpoints, active FTP policy and metadata-service ranges.
+- Setup tests cover proof entropy/format, secure delivery, hash-only persistence, expiry, replay, concurrent consumption, brute-force throttling and permanent closure after first-owner creation.
+
 ## Security invariants to preserve
 
 - Every resource lookup and mutation is owner-scoped; opaque IDs are not authorization.
