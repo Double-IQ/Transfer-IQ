@@ -128,27 +128,6 @@ def test_killed_process_during_pointer_swap_recovers_consistently(
 import sys, time
 from pathlib import Path
 import promotion
-
-root, candidate, signal, point = map(Path, sys.argv[1:4]) + (sys.argv[4],)
-original = promotion._atomic_json
-
-def intercepted(path, value):
-    if Path(path).name == "active.json":
-        if point == "after":
-            original(path, value)
-        signal.write_text("ready", encoding="utf-8")
-        while True:
-            time.sleep(1)
-    original(path, value)
-
-promotion._atomic_json = intercepted
-promotion.promote_database(root, "db-two", candidate)
-"""
-    # Avoid relying on tuple unpacking tricks in the child: explicit argv parsing.
-    child_code = """
-import sys, time
-from pathlib import Path
-import promotion
 root = Path(sys.argv[1])
 candidate = Path(sys.argv[2])
 signal = Path(sys.argv[3])
