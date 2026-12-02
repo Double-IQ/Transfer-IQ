@@ -61,3 +61,6 @@ The coordinator now exposes a deterministic fault-injection seam immediately aft
 
 
 A subprocess-level crash test now kills the coordinator process at the exact post-checkpoint/pre-pointer-switch boundary. The child signals only after the coordinator has completed and verified `wal_checkpoint(TRUNCATE)`, then is forcibly terminated while holding the engine lock. The parent performs startup recovery and verifies the original active generation and committed data remain intact. This upgrades the prior exception-based seam test to an actual process-termination test for this boundary. The new test is committed; its cross-platform Actions run is pending.
+
+
+A further subprocess crash test now kills a worker while it has an uncommitted write transaction open in WAL mode, after an earlier transaction has committed. On restart, SQLite must recover the committed row and discard the uncommitted row. The test verifies the WAL and SHM sidecars existed before termination and that application recovery does not independently unlink either sidecar; SQLite itself owns recovery and sidecar lifecycle. This tests abrupt process death during active WAL use, not a kill at an instrumented internal checkpoint instruction or a hard power cut. CI is pending.
