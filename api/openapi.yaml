@@ -284,6 +284,7 @@ paths:
       security: [{ sessionCookie: [], csrfHeader: [] }]
       parameters: [{ $ref: '#/components/parameters/IfMatch' }]
       responses:
+        '428': { $ref: '#/components/responses/PreconditionRequired' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '204': { description: Connection disabled or safely removed. }
@@ -373,7 +374,8 @@ paths:
       tags: [Connections]
       operationId: trustSshHostKey
       summary: Trust an SSH host key
-      security: [{ sessionCookie: [], csrfHeader: [] }]
+      description: The supplied host key is accepted only after the user explicitly verifies its fingerprint through a trusted channel; stale expected_connection_version returns 409 and does not modify trust.
+      security: [{ sessionCookie: [], csrfHeader: [], idempotencyKey: [] }]
       requestBody:
         required: true
         content:
