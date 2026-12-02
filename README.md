@@ -1700,22 +1700,54 @@ Diagnostics are redacted, bounded and paginated. A support bundle is generated a
 
 The specification currently defines:
 - OpenAPI 3.1 document metadata, proposed local/remote server placeholders, tags and reusable security schemes.
-- Session-cookie authentication, CSRF and idempotency header schemes, plus a separately identified trusted local-administration scheme.
+- Session-cookie authentication, CSRF and idempotency header schemes; local filesystem administration uses a server-verified local-pairing owner session rather than a second placeholder cookie.
 - Route definitions for first-run setup, login/logout/session/password lifecycle; connection profiles, credentials and connection tests; SSH host-key trust; filesystem roots, browsing and local file operations; transfers, commands, attempts and events; preferences; engine health/status; and diagnostics.
 - Shared request/response schemas, pagination, resource versions, error envelopes, typed transfer states, endpoint discriminators and asynchronous operation responses.
 - Explicit descriptions for security boundaries and operations that are intentionally unavailable to ordinary remote PWA sessions.
 
 **Important review notes before implementation:**
 1. Treat the document as a contract baseline, not yet a frozen API. Resolve the remaining design decisions recorded in §§2.5A–2.5C.
-2. Structural/reference validation now passes using openapi-spec-validator 0.7.2 in GitHub Actions. Continue with semantic linting and negative examples for security-sensitive operations.
+2. Structural/reference validation and Redocly CLI 1.34.5 semantic lint both pass in GitHub Actions. Redocly still reports non-blocking warnings; negative security tests remain outstanding.
 3. Reconcile HTTP semantics consistently, especially 201 versus 202 for connection creation, 412 versus 409 for version failures, cookie attributes on loopback HTTP versus remote HTTPS, and WebSocket handshake documentation.
 4. Confirm that every response uses the common envelope and that every route has complete success and error responses. The first baseline intentionally leaves some response details concise.
-5. Decide whether the trusted local administration session is a separate authentication mechanism or a local pairing/capability extension; do not implement the placeholder security scheme as-is without that review.
+5. Local filesystem administration now requires a server-verified local-pairing session and a native OS directory-picker handle; runtime isolation and picker tests remain mandatory.
 6. Generate client types only after the contract passes linting and review. Server handlers and generated clients must not silently diverge from this file.
-7. Security and semantic review findings are recorded in `api/SECURITY-REVIEW.md`. High-priority unresolved items include password-change cookie rotation, the trusted local-administration mechanism, private-key credential payload shape, outbound SSRF policy and first-owner setup-proof lifecycle.
+7. The five high-priority design findings have draft resolutions recorded in `api/SECURITY-REVIEW.md`; these are architecture/contract decisions only and are not implemented security controls.
 8. Redocly CLI 1.34.5 semantic lint now runs in CI. The current run passed after adding summaries to all operations; its remaining warnings (including missing 4xx documentation on several operations and unused components) are tracked for cleanup.
 
-Validation evidence: GitHub Actions run 46840972638 passed structural/reference validation. Run 46841633480 passed both openapi-spec-validator 0.7.2 and Redocly CLI 1.34.5 lint after operation summaries were added. Redocly still reports non-blocking warnings; this is not a semantic security sign-off, endpoint test or implementation test. Detailed security findings are in api/SECURITY-REVIEW.md.
+Validation evidence: GitHub Actions run 46841633480 passed openapi-spec-validator 0.7.2 and Redocly CLI 1.34.5 lint for the earlier API baseline. The security revisions now require a fresh CI run. Redocly emitted non-blocking warnings; lint is not a security sign-off, endpoint test or implementation test. Detailed findings and runtime acceptance tests are in api/SECURITY-REVIEW.md.
+
+#### 2.5E High-priority API security decisions (2026-12-02)
+
+**Status:** DESIGN DECISIONS RECORDED — incorporated into the current OpenAPI draft; runtime implementation and acceptance tests are not complete.
+
+1. **Password change and session rotation**
+   - Password change returns `200`, a safe owner/session summary and a replacement `Set-Cookie` header.
+   - Password update, revocation of all other sessions and rotation of the current session must be one atomic application operation. A failed transaction must not leave the password changed with an unusable session or preserve other sessions.
+   - The raw session token is never returned in JSON. Cookie flags and local-versus-remote transport profiles remain subject to browser/platform verification.
+
+2. **Local filesystem administration**
+   - Removed the separate placeholder `tq_local_admin` cookie. Local root administration uses the normal owner session only when the engine verifies a trusted local-pairing capability and desktop-local deployment mode.
+   - A new `POST /files/roots/selection` operation asks an engine-side OS helper to display the native directory picker. The browser cannot submit an arbitrary absolute path.
+   - The helper returns a short-lived, single-use, owner/session-bound opaque selection handle. Root registration exchanges that handle for an engine-controlled root record.
+   - Loopback address and Origin checks are defence-in-depth, never authentication. Remote-engine deployments do not expose arbitrary remote host paths through the PWA; those roots are provisioned by the host operator.
+
+3. **Credential payloads**
+   - Connection profile creation contains no credential material. Credentials are submitted separately through the credential replacement route.
+   - Password authentication uses a password-specific payload. SFTP private-key authentication uses PEM text and a separate optional passphrase; the two values are never conflated.
+   - The engine validates format, key/protocol compatibility and size before replacing the old credential. Secrets go directly to the platform credential provider and never to SQLite, logs, responses, events or diagnostics. Failed replacement preserves the existing credential.
+
+4. **Outbound destination / SSRF policy**
+   - Before every outbound socket, resolve and inspect every A and AAAA answer, reject prohibited addresses, and pin an approved address for that connection attempt. Revalidate on reconnect to resist DNS rebinding.
+   - Remote mode denies loopback, private, link-local, multicast, unspecified, reserved and cloud metadata destinations by default. Local mode may permit LAN destinations only through an explicit owner-approved policy.
+   - FTP/FTPS passive data-channel endpoints receive the same independent validation; do not trust a server-provided PASV/EPSV endpoint. Policy rejection fails closed before connecting.
+
+5. **First-owner setup proof**
+   - First startup generates a cryptographically random 256-bit base64url proof. Persist only its hash; deliver the value once through a trusted native local launcher in desktop mode or an authenticated operator provisioning channel in remote mode.
+   - Proof lifetime is five minutes. Consumption is atomic with owner creation; attempts are rate-limited and failures throttled. Never place the proof in a URL, browser storage, logs or diagnostics.
+   - After the first owner is created, this setup route is permanently disabled. Recovery is a distinct operator-controlled process and must not reopen public setup.
+
+**Implementation gate:** These decisions must be translated into server-side enforcement and automated tests before the related authentication, filesystem, credential or connection features can be marked complete. See `api/SECURITY-REVIEW.md` for negative-test scenarios. No runtime security behaviour is claimed yet.
 
 #### 2.6 WebSocket event contract (provisional)
 
@@ -2714,7 +2746,7 @@ Transfer-IQ/
 |---|---|---|---|
 | P2.1 | Component responsibilities and dependency boundaries | IN PROGRESS | Initial component ownership/dependency map documented; review against real workflows |
 | P2.2 | Common protocol adapter contract | IN PROGRESS | Capability-based logical interface drafted; refine after independent server interoperability evidence |
-| P2.3 | HTTP API routes, schemas and error contract | IN PROGRESS | OpenAPI 3.1 structural/reference validation passes in GitHub Actions; request examples added. Remaining: semantic lint, complete negative/security examples, reconcile HTTP semantics and review security boundaries before freezing |
+| P2.3 | HTTP API routes, schemas and error contract | IN PROGRESS | OpenAPI draft updated for password rotation, local OS root selection, discriminated credentials, outbound destination policy and one-time setup proof; fresh CI validation and remaining semantic/API consistency review required |
 | P2.4 | WebSocket events and reconnect contract | IN PROGRESS | Authenticated event envelope, committed-event rule and snapshot-first recovery drafted; replay mechanism remains open |
 | P2.5 | Data model and entity relationships | IN PROGRESS | Logical schema and concrete baseline DDL drafted in §§2.7A–2.7B; resolve composite owner/job/attempt/lease constraints, then execute migration and recovery tests |
 | P2.6 | Transfer state machine and legal transitions | IN PROGRESS | API command mapping in §2.5A and worker pause/cancel/finalisation acknowledgement in §2.5B; complete edge-case transition review |
