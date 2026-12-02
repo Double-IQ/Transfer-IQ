@@ -156,6 +156,18 @@ def test_failed_acquire_clears_ownership_even_if_close_raises(tmp_path: Path, mo
         def fileno(self):
             return self.wrapped.fileno()
 
+        def seek(self, *args):
+            return self.wrapped.seek(*args)
+
+        def tell(self):
+            return self.wrapped.tell()
+
+        def write(self, *args):
+            return self.wrapped.write(*args)
+
+        def flush(self):
+            return self.wrapped.flush()
+
         def close(self):
             self.wrapped.close()
             raise OSError("injected acquisition cleanup failure")
