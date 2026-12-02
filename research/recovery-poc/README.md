@@ -139,3 +139,10 @@ The recovery and engine-lock PoCs now inspect Windows `st_file_attributes` for `
 Added `windows_paths.py` as a Windows-specific file-opening adapter. It opens the final path component with `FILE_FLAG_OPEN_REPARSE_POINT`, queries `FileAttributeTagInfo` on the returned handle, rejects reparse points and directories, and only then converts the verified handle into a Python file descriptor. The engine lock and recovery metadata reader now use this adapter on Windows; POSIX retains its existing `O_NOFOLLOW` open path. The adapter does not rely solely on a prior `lstat` check for the final file component.
 
 This narrows the final-component replacement race for lock and metadata files. It does **not** make the entire path chain race-proof: ancestor directory junctions and hostile concurrent modification still require a private ACL-controlled engine root and a fuller handle-relative directory traversal strategy. The adapter also needs execution on the Windows CI runner before it can be considered validated. No claim of complete Windows path security is made.
+
+
+### Handle-level Windows final-component validation
+
+Added `windows_paths.py` as a Windows-specific file-opening adapter. It opens the final path component with `FILE_FLAG_OPEN_REPARSE_POINT`, queries `FileAttributeTagInfo` on the returned handle, rejects reparse points and directories, and only then converts the verified handle into a Python file descriptor. The engine lock and recovery metadata reader now use this adapter on Windows; POSIX retains its existing `O_NOFOLLOW` open path. Windows-only tests cover opening a regular file, rejecting a directory, and rejecting a final-component symlink when the runner permits symlink creation.
+
+This narrows the final-component replacement race for lock and metadata files. It does **not** make the entire path chain race-proof: ancestor directory junctions and hostile concurrent modification still require a private ACL-controlled engine root and a fuller handle-relative directory traversal strategy. The adapter needs execution on the Windows CI runner before it can be considered validated. No claim of complete Windows path security is made.
