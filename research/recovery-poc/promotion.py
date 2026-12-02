@@ -155,6 +155,8 @@ def _read_metadata_json(root: Path, filename: str, label: str) -> dict:
     path = root / filename
     fd = None
     try:
+        if _is_reparse_or_symlink(path):
+            raise PromotionError(f"{label} must not be a symlink or reparse point")
         flags = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0)
         # On POSIX, reject symlinks atomically at open time rather than relying
         # on a separate lstat() that can race with a path replacement.
