@@ -1776,6 +1776,21 @@ Validation evidence: GitHub Actions run 46844765056 passed both `openapi-spec-va
 
 **Implementation gate:** Add concurrency, replay, expiry, cross-owner access, conditional-update and supported-browser cookie tests before marking the corresponding API/authentication work complete. See `api/SECURITY-REVIEW.md`.
 
+#### 2.5G Security acceptance test plan (2026-12-02)
+
+**Status:** TEST DESIGN BASELINE COMPLETE — implementation and execution remain outstanding.
+
+Created `tests/security/ACCEPTANCE-PLAN.md` with stable test IDs and observable pass criteria covering:
+- First-owner setup proof lifecycle, login throttling, session storage/rotation, cookie flags, CSRF, Origin and WebSocket authentication.
+- Local filesystem root selection, owner-bound picker handles, traversal/symlink boundaries, remote-mode isolation and OS process identity.
+- Credential-provider isolation, SQLite/WAL/backup exclusion, logging/diagnostic redaction, private-key parsing and atomic replacement.
+- DNS answer validation, IP pinning, DNS rebinding, prohibited IPv4/IPv6 ranges, LAN opt-in, FTP passive/active data channels, TLS and SSH host-key verification.
+- Idempotency races/replay, ETag preconditions, transfer state versions, common async operation polling and safe results.
+
+The plan defines an isolated test harness using temporary databases/filesystems, fake clocks and DNS, recording socket connectors, credential-provider fakes, disposable local protocol servers and browser automation. It deliberately does not select a backend test framework before the implementation language/runtime is frozen.
+
+**Security gate:** No security implementation or passing acceptance test is claimed. The tests must be implemented against the real engine, run in CI and pass before authentication, filesystem or connection security can be marked complete.
+
 #### 2.6 WebSocket event contract (provisional)
 
 Proposed authenticated endpoint: /api/v1/events. Authentication must use the approved same-origin session mechanism; do not place access tokens in query strings.
@@ -2778,7 +2793,7 @@ Transfer-IQ/
 | P2.5 | Data model and entity relationships | IN PROGRESS | Logical schema and concrete baseline DDL drafted in §§2.7A–2.7B; resolve composite owner/job/attempt/lease constraints, then execute migration and recovery tests |
 | P2.6 | Transfer state machine and legal transitions | IN PROGRESS | API command mapping in §2.5A and worker pause/cancel/finalisation acknowledgement in §2.5B; complete edge-case transition review |
 | P2.7 | Local and remote trust boundaries | RESEARCHING | Phase 1 architecture/security research incorporated; validate with browser and deployment tests |
-| P2.8 | Threat model and component-level controls | IN PROGRESS | Security invariants mapped to enforcing components; build traceability to security test cases |
+| P2.8 | Threat model and component-level controls | IN PROGRESS | Security acceptance test design completed in tests/security/ACCEPTANCE-PLAN.md (AUTH, FS, CRED, NET and API test IDs); implement harness and execute against real engine before security gate can pass |
 | P2.9 | Architecture simplicity and migration review | NOT STARTED | Review broker/event sourcing, process topology and future extension costs before Phase 2 approval |
 | P2.10 | Worker IPC, leases, checkpoints and crash recovery | IN PROGRESS | Detailed worker-to-engine message contract, fencing, control acknowledgements, restart and finalisation reconciliation drafted in §2.5B; validate via failure-injection prototype |
 
