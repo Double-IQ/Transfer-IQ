@@ -1381,7 +1381,7 @@ components:
         page: { $ref: '#/components/schemas/Page' }
         meta: { $ref: '#/components/schemas/ResponseMeta' }
       required: [data, page, meta]
-
+    LoginRequest:
       type: object
       additionalProperties: false
       properties:
