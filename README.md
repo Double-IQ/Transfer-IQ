@@ -1715,7 +1715,7 @@ The specification currently defines:
 7. The five high-priority design findings have draft resolutions recorded in `api/SECURITY-REVIEW.md`; these are architecture/contract decisions only and are not implemented security controls.
 8. Redocly CLI 1.34.5 semantic lint now runs in CI. The current run passed after adding summaries to all operations; its remaining warnings (including missing 4xx documentation on several operations and unused components) are tracked for cleanup.
 
-Validation evidence: GitHub Actions run 46841633480 passed openapi-spec-validator 0.7.2 and Redocly CLI 1.34.5 lint for the earlier API baseline. The security revisions now require a fresh CI run. Redocly emitted non-blocking warnings; lint is not a security sign-off, endpoint test or implementation test. Detailed findings and runtime acceptance tests are in api/SECURITY-REVIEW.md.
+Validation evidence: GitHub Actions run 46841633480 passed openapi-spec-validator 0.7.2 and Redocly CLI 1.34.5 lint for the earlier API baseline. Security revision validation: GitHub Actions run 46843400415 passed both openapi-spec-validator 0.7.2 and Redocly CLI 1.34.5. Redocly reports non-blocking missing-response and unused-component warnings; lint is not a security sign-off, endpoint test or implementation test. Detailed findings and runtime acceptance tests are in api/SECURITY-REVIEW.md.
 
 #### 2.5E High-priority API security decisions (2026-12-02)
 
@@ -2746,7 +2746,7 @@ Transfer-IQ/
 |---|---|---|---|
 | P2.1 | Component responsibilities and dependency boundaries | IN PROGRESS | Initial component ownership/dependency map documented; review against real workflows |
 | P2.2 | Common protocol adapter contract | IN PROGRESS | Capability-based logical interface drafted; refine after independent server interoperability evidence |
-| P2.3 | HTTP API routes, schemas and error contract | IN PROGRESS | OpenAPI draft updated for password rotation, local OS root selection, discriminated credentials, outbound destination policy and one-time setup proof; fresh CI validation and remaining semantic/API consistency review required |
+| P2.3 | HTTP API routes, schemas and error contract | IN PROGRESS | OpenAPI draft updated for password rotation, local OS root selection, discriminated credentials, outbound destination policy and one-time setup proof; structural/reference validation and Redocly semantic lint both pass in GitHub Actions run 46843400415. Non-blocking 4xx/2xx-response and unused-component warnings remain for cleanup |
 | P2.4 | WebSocket events and reconnect contract | IN PROGRESS | Authenticated event envelope, committed-event rule and snapshot-first recovery drafted; replay mechanism remains open |
 | P2.5 | Data model and entity relationships | IN PROGRESS | Logical schema and concrete baseline DDL drafted in §§2.7A–2.7B; resolve composite owner/job/attempt/lease constraints, then execute migration and recovery tests |
 | P2.6 | Transfer state machine and legal transitions | IN PROGRESS | API command mapping in §2.5A and worker pause/cancel/finalisation acknowledgement in §2.5B; complete edge-case transition review |
