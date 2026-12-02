@@ -19,6 +19,9 @@ This experiment deliberately does not implement migrations, credentials, transfe
 - The same lock file can be acquired again after owner termination.
 - SQLite backup API captures committed data in WAL mode.
 - The backup can be reopened independently and passes integrity and foreign-key checks.
+- Versioned database directories are selected through a same-directory atomic JSON pointer replacement.
+- Injected interruption before pointer replacement retains the old database; interruption after replacement recovers the new database.
+- Corrupt candidates and active-pointer digest tampering are rejected.
 
 ## Run
 
