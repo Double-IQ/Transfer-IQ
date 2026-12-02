@@ -64,3 +64,6 @@ A subprocess-level crash test now kills the coordinator process at the exact pos
 
 
 A further subprocess crash test now kills a worker while it has an uncommitted write transaction open in WAL mode, after an earlier transaction has committed. On restart, SQLite must recover the committed row and discard the uncommitted row. The test verifies the WAL and SHM sidecars existed before termination and that application recovery does not independently unlink either sidecar; SQLite itself owns recovery and sidecar lifecycle. This tests abrupt process death during active WAL use, not a kill at an instrumented internal checkpoint instruction or a hard power cut. CI is pending.
+
+
+The journal-recovery suite is expanded across the candidate-published, pre-pointer, and post-pointer boundaries. It repeats startup recovery three times and checks that the active generation and completed journal remain stable. It also tests recovery from both CANDIDATE_VERIFIED and SWAP_STARTED while the old pointer remains active, and verifies malformed/unknown/stale journal records or a changed candidate fail closed without changing the live pointer. Journal records now reject unexpected fields rather than silently accepting schema drift. These tests and the stricter parser are committed; cross-platform CI is pending.
