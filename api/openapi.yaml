@@ -349,6 +349,27 @@ paths:
       responses:
         '204': { description: Host-key trust removed and audited. }
         '404': { $ref: '#/components/responses/NotFound' }
+  /files/roots/selection:
+    post:
+      tags: [Files]
+      operationId: createFilesystemRootSelection
+      summary: Open the engine-native directory picker
+      description: |
+        Available only in desktop-local mode. The engine invokes a native OS
+        directory picker in the interactive user's session; the browser never
+        supplies an absolute path. The returned opaque selection handle is
+        short-lived, single-use and bound to the authenticated owner session.
+        The engine must fail closed if the interactive OS helper is unavailable.
+      x-transferiq-access: local-engine-interactive-owner-session
+      security: [{ sessionCookie: [], csrfHeader: [], idempotencyKey: [] }]
+      responses:
+        '200':
+          description: Directory selected; handle can be exchanged once for a registered root.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RootSelectionResponse' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
   /files/roots:
     get:
       tags: [Files]
@@ -414,8 +435,9 @@ paths:
       tags: [Files]
       operationId: disableFilesystemRoot
       summary: Disable a filesystem root
-      x-transferiq-access: trusted-local-administration
-      security: [{ localAdminSession: [], csrfHeader: [] }]
+      x-transferiq-access: local-engine-interactive-owner-session
+      security: [{ sessionCookie: [], csrfHeader: [] }]
+      description: Root disablement is limited to the desktop-local engine and a server-verified local-pairing owner session; loopback or Origin checks are supplementary, never authentication.
       responses:
         '204': { description: Root disabled or removed after reference checks. }
         '409': { $ref: '#/components/responses/Conflict' }
@@ -1040,6 +1062,18 @@ components:
         sha256_fingerprint: { type: string, minLength: 20, maxLength: 128 }
         expected_connection_version: { type: integer, minimum: 1 }
       required: [host, port, algorithm, public_key, sha256_fingerprint, expected_connection_version]
+    RootSelectionResponse:
+      type: object
+      properties:
+        data:
+          type: object
+          properties:
+            selection_handle: { type: string, minLength: 32, maxLength: 512, writeOnly: true }
+            display_name: { type: string, minLength: 1, maxLength: 120 }
+            expires_at: { type: string, format: date-time }
+          required: [selection_handle, display_name, expires_at]
+        meta: { $ref: '#/components/schemas/ResponseMeta' }
+      required: [data, meta]
     RootCreateRequest:
       type: object
       additionalProperties: false
