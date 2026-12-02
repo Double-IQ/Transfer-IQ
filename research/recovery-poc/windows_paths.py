@@ -1,9 +1,9 @@
 """Handle-level Windows path opening that refuses reparse-point targets.
 
-The caller must also keep the engine-owned parent directory ACL-restricted.
-Opening the final component with OPEN_REPARSE_POINT prevents following a
-final-component junction/symlink; the opened handle's attributes are checked
-before it is converted to a Python file descriptor.
+The caller must keep the engine-owned root ACL-restricted. Every ancestor is
+opened without FILE_SHARE_DELETE and retained while the final file is opened,
+so ordinary rename/replacement cannot swap an already-checked ancestor.
+This is defence in depth, not a substitute for handle-relative NT opens.
 """
 from __future__ import annotations
 
@@ -48,26 +48,61 @@ def open_checked_windows_file(
         _fields_ = [("FileAttributes", wintypes.DWORD), ("ReparseTag", wintypes.DWORD)]
 
     invalid_handle = ctypes.c_void_p(-1).value
-    flags = 0x00200000 | 0x02000000  # OPEN_REPARSE_POINT | BACKUP_SEMANTICS
-    handle = create_file(
-        str(Path(path)), access_flags[access], 0x1 | 0x2, None,
-        dispositions[disposition], flags, None,
-    )
-    if handle == invalid_handle:
-        raise ctypes.WinError(ctypes.get_last_error())
+    open_flags = 0x00200000 | 0x02000000  # OPEN_REPARSE_POINT | BACKUP_SEMANTICS
+    parent_handles = []
+
+    def open_and_check(target: Path, desired_access: int, share_mode: int, *, directory: bool):
+        handle = create_file(
+            str(target), desired_access, share_mode, None, 3, open_flags, None
+        )
+        if handle == invalid_handle:
+            raise ctypes.WinError(ctypes.get_last_error())
+        try:
+            info = FILE_ATTRIBUTE_TAG_INFO()
+            # FileAttributeTagInfo is information class 9.
+            if not get_info(handle, 9, ctypes.byref(info), ctypes.sizeof(info)):
+                raise ctypes.WinError(ctypes.get_last_error())
+            if info.FileAttributes & 0x0400:  # FILE_ATTRIBUTE_REPARSE_POINT
+                raise OSError(f"Windows path component is a reparse point: {target}")
+            is_directory = bool(info.FileAttributes & 0x0010)
+            if is_directory != directory:
+                expected = "directory" if directory else "regular file"
+                raise OSError(f"expected a {expected}: {target}")
+            return handle
+        except BaseException:
+            close_handle(handle)
+            raise
 
     try:
-        info = FILE_ATTRIBUTE_TAG_INFO()
-        # FileAttributeTagInfo is information class 9.
-        if not get_info(handle, 9, ctypes.byref(info), ctypes.sizeof(info)):
+        absolute = Path(path).absolute()
+        # Walk from the volume/share root down to the final file's parent.
+        # Do not share DELETE on these handles: while retained, checked parent
+        # directory entries cannot ordinarily be renamed or replaced.
+        for parent in reversed(absolute.parents):
+            parent_handles.append(
+                open_and_check(parent, 0x00000080, 0x1 | 0x2, directory=True)
+            )
+
+        final_handle = create_file(
+            str(absolute), access_flags[access], 0x1 | 0x2 | 0x4, None,
+            dispositions[disposition], open_flags, None,
+        )
+        if final_handle == invalid_handle:
             raise ctypes.WinError(ctypes.get_last_error())
-        if info.FileAttributes & 0x0400:  # FILE_ATTRIBUTE_REPARSE_POINT
-            raise OSError("Windows path resolves to a reparse point")
-        if info.FileAttributes & 0x0010:  # FILE_ATTRIBUTE_DIRECTORY
-            raise OSError("expected a regular file, found a directory")
-        fd = msvcrt.open_osfhandle(handle, os_flags)
-        handle = None
-        return fd
+        try:
+            info = FILE_ATTRIBUTE_TAG_INFO()
+            if not get_info(final_handle, 9, ctypes.byref(info), ctypes.sizeof(info)):
+                raise ctypes.WinError(ctypes.get_last_error())
+            if info.FileAttributes & 0x0400:
+                raise OSError("Windows final path component is a reparse point")
+            if info.FileAttributes & 0x0010:
+                raise OSError("expected a regular file, found a directory")
+            fd = msvcrt.open_osfhandle(final_handle, os_flags)
+            final_handle = None
+            return fd
+        finally:
+            if final_handle not in (None, invalid_handle):
+                close_handle(final_handle)
     finally:
-        if handle not in (None, invalid_handle):
+        for handle in reversed(parent_handles):
             close_handle(handle)
