@@ -1,6 +1,6 @@
 # TransferIQ database lifecycle proof of concept
 
-**Status:** Initial cross-platform experiment; not production-ready and not yet validated on all target operating systems.
+**Status:** Expanded experiment passed on Ubuntu, Windows and macOS in GitHub Actions run 46862297586; not production-ready.
 
 ## Purpose
 
@@ -21,7 +21,7 @@ This experiment deliberately does not implement migrations, credentials, transfe
 - The backup can be reopened independently and passes integrity and foreign-key checks.
 - Versioned database directories are selected through a same-directory atomic JSON pointer replacement.
 - Injected interruption before pointer replacement retains the old database; interruption after replacement recovers the new database.
-- Candidates are copied into unique staging directories, verified, and renamed into immutable version directories before pointer publication.\n- Recovery removes orphaned staging directories only after verifying the active database.\n- Corrupt candidates, malformed version identifiers, invalid journal digests and active-pointer digest tampering are rejected.
+- Candidates are copied into unique staging directories, verified, and renamed into immutable version directories before pointer publication.\n- Recovery removes orphaned staging directories only after verifying the active database.\n- Killing a child process during candidate copying leaves the old active database recoverable; startup removes the abandoned partial staging directory.\n- Corrupt candidates, malformed version identifiers, invalid journal digests and active-pointer digest tampering are rejected.
 
 ## Run
 
