@@ -17,12 +17,19 @@ servers:
     description: Placeholder for a remotely hosted engine. Replace before deployment.
 tags:
   - name: Authentication
+    description: Owner setup, login, session lifecycle and password management.
   - name: Connections
+    description: FTP, explicit FTPS and SFTP profiles, credentials and host trust.
   - name: Files
+    description: Engine-authorised local roots, remote browsing and filesystem operations.
   - name: Transfers
+    description: Durable transfer jobs, commands, attempts and event history.
   - name: Settings
+    description: Owner-scoped application preferences.
   - name: Engine
+    description: Engine health, capacity and authenticated event streaming.
   - name: Diagnostics
+    description: Redacted diagnostic records and support bundles.
 security:
   - sessionCookie: []
 paths:
@@ -79,6 +86,7 @@ paths:
     post:
       tags: [Authentication]
       operationId: logout
+      summary: Revoke the current session
       security: [{ sessionCookie: [], csrfHeader: [] }]
       responses:
         '204': { description: Session revoked and cookie cleared. }
@@ -88,6 +96,7 @@ paths:
     get:
       tags: [Authentication]
       operationId: getSession
+      summary: Get the current owner session
       responses:
         '200':
           description: Safe session and owner metadata.
@@ -99,6 +108,7 @@ paths:
     post:
       tags: [Authentication]
       operationId: rotateSession
+      summary: Rotate the current session
       security: [{ sessionCookie: [], csrfHeader: [] }]
       responses:
         '200':
@@ -114,6 +124,7 @@ paths:
     post:
       tags: [Authentication]
       operationId: changePassword
+      summary: Change the owner password
       security: [{ sessionCookie: [], csrfHeader: [] }]
       requestBody:
         required: true
@@ -129,6 +140,7 @@ paths:
     get:
       tags: [Connections]
       operationId: listConnections
+      summary: List connection profiles
       parameters: [{ $ref: '#/components/parameters/Limit' }, { $ref: '#/components/parameters/Cursor' }]
       responses:
         '200':
@@ -139,6 +151,7 @@ paths:
     post:
       tags: [Connections]
       operationId: createConnection
+      summary: Create a connection profile
       security: [{ sessionCookie: [], csrfHeader: [], idempotencyKey: [] }]
       requestBody:
         required: true
@@ -169,6 +182,7 @@ paths:
     get:
       tags: [Connections]
       operationId: getConnection
+      summary: Get a connection profile
       responses:
         '200':
           description: Safe connection profile.
@@ -179,6 +193,7 @@ paths:
     patch:
       tags: [Connections]
       operationId: updateConnection
+      summary: Update a connection profile
       security: [{ sessionCookie: [], csrfHeader: [] }]
       parameters: [{ $ref: '#/components/parameters/IfMatch' }]
       requestBody:
@@ -197,6 +212,7 @@ paths:
     delete:
       tags: [Connections]
       operationId: deleteConnection
+      summary: Delete a connection profile
       security: [{ sessionCookie: [], csrfHeader: [] }]
       parameters: [{ $ref: '#/components/parameters/IfMatch' }]
       responses:
@@ -207,6 +223,7 @@ paths:
     post:
       tags: [Connections]
       operationId: replaceConnectionCredential
+      summary: Replace connection credentials
       security: [{ sessionCookie: [], csrfHeader: [], idempotencyKey: [] }]
       description: Secret is accepted once over authenticated TLS and is never returned or logged.
       requestBody:
@@ -225,6 +242,7 @@ paths:
     delete:
       tags: [Connections]
       operationId: deleteConnectionCredential
+      summary: Remove connection credentials
       security: [{ sessionCookie: [], csrfHeader: [] }]
       responses:
         '204': { description: Credential retired after active-use checks. }
@@ -234,6 +252,7 @@ paths:
     post:
       tags: [Connections]
       operationId: testConnection
+      summary: Test a remote connection
       security: [{ sessionCookie: [], csrfHeader: [], idempotencyKey: [] }]
       requestBody:
         required: false
@@ -254,6 +273,7 @@ paths:
     get:
       tags: [Connections]
       operationId: getConnectionTrust
+      summary: Get connection trust details
       responses:
         '200':
           description: Safe host-trust summary.
@@ -265,6 +285,7 @@ paths:
     post:
       tags: [Connections]
       operationId: trustSshHostKey
+      summary: Trust an SSH host key
       security: [{ sessionCookie: [], csrfHeader: [] }]
       requestBody:
         required: true
@@ -285,6 +306,7 @@ paths:
     delete:
       tags: [Connections]
       operationId: removeSshHostKeyTrust
+      summary: Remove SSH host-key trust
       security: [{ sessionCookie: [], csrfHeader: [] }]
       responses:
         '204': { description: Host-key trust removed and audited. }
@@ -293,6 +315,7 @@ paths:
     get:
       tags: [Files]
       operationId: listFilesystemRoots
+      summary: List registered filesystem roots
       responses:
         '200':
           description: Registered roots without revealing resolved absolute paths.
@@ -302,6 +325,7 @@ paths:
     post:
       tags: [Files]
       operationId: registerFilesystemRoot
+      summary: Register a filesystem root
       x-transferiq-access: trusted-local-administration
       security: [{ localAdminSession: [], csrfHeader: [], idempotencyKey: [] }]
       requestBody:
@@ -321,6 +345,7 @@ paths:
     patch:
       tags: [Files]
       operationId: updateFilesystemRoot
+      summary: Update a filesystem root
       x-transferiq-access: trusted-local-administration
       security: [{ localAdminSession: [], csrfHeader: [] }]
       parameters: [{ $ref: '#/components/parameters/IfMatch' }]
@@ -339,6 +364,7 @@ paths:
     delete:
       tags: [Files]
       operationId: disableFilesystemRoot
+      summary: Disable a filesystem root
       x-transferiq-access: trusted-local-administration
       security: [{ localAdminSession: [], csrfHeader: [] }]
       responses:
@@ -349,6 +375,7 @@ paths:
     get:
       tags: [Files]
       operationId: listLocalDirectory
+      summary: List a local directory
       parameters:
         - { name: path, in: query, required: false, schema: { type: string, maxLength: 4096 } }
         - { $ref: '#/components/parameters/Limit' }
@@ -365,6 +392,7 @@ paths:
     get:
       tags: [Files]
       operationId: listRemoteDirectory
+      summary: List a remote directory
       parameters:
         - { name: path, in: query, required: false, schema: { type: string, maxLength: 4096 } }
         - { $ref: '#/components/parameters/Limit' }
@@ -380,6 +408,7 @@ paths:
     post:
       tags: [Files]
       operationId: createFileOperation
+      summary: Create a filesystem operation
       security: [{ sessionCookie: [], csrfHeader: [], idempotencyKey: [] }]
       description: Local root-scoped operations only. Recursive delete and cross-root rename are excluded.
       requestBody:
@@ -403,6 +432,7 @@ paths:
     get:
       tags: [Files]
       operationId: getFileOperation
+      summary: Get a filesystem operation
       responses:
         '200':
           description: File operation status and safe result.
@@ -414,6 +444,7 @@ paths:
     get:
       tags: [Transfers]
       operationId: listTransfers
+      summary: List transfer jobs
       parameters:
         - { $ref: '#/components/parameters/Limit' }
         - { $ref: '#/components/parameters/Cursor' }
@@ -441,6 +472,7 @@ paths:
     post:
       tags: [Transfers]
       operationId: createTransfer
+      summary: Create a transfer job
       security: [{ sessionCookie: [], csrfHeader: [], idempotencyKey: [] }]
       requestBody:
         required: true
@@ -472,6 +504,7 @@ paths:
     get:
       tags: [Transfers]
       operationId: getTransfer
+      summary: Get a transfer job
       responses:
         '200':
           description: Current safe transfer snapshot.
@@ -491,6 +524,7 @@ paths:
     post:
       tags: [Transfers]
       operationId: commandTransfer
+      summary: Send a transfer command
       security: [{ sessionCookie: [], csrfHeader: [], idempotencyKey: [] }]
       requestBody:
         required: true
@@ -517,6 +551,7 @@ paths:
     get:
       tags: [Transfers]
       operationId: listTransferAttempts
+      summary: List transfer attempts
       parameters: [{ $ref: '#/components/parameters/Limit' }, { $ref: '#/components/parameters/Cursor' }]
       responses:
         '200':
@@ -529,6 +564,7 @@ paths:
     get:
       tags: [Transfers]
       operationId: listTransferEvents
+      summary: List transfer events
       parameters: [{ $ref: '#/components/parameters/Limit' }, { $ref: '#/components/parameters/Cursor' }]
       responses:
         '200':
@@ -541,6 +577,7 @@ paths:
     get:
       tags: [Settings]
       operationId: getSettings
+      summary: Get owner settings
       responses:
         '200':
           description: Allow-listed owner preferences only.
@@ -550,6 +587,7 @@ paths:
     patch:
       tags: [Settings]
       operationId: updateSettings
+      summary: Update owner settings
       security: [{ sessionCookie: [], csrfHeader: [] }]
       parameters: [{ $ref: '#/components/parameters/IfMatch' }]
       requestBody:
@@ -568,6 +606,7 @@ paths:
     get:
       tags: [Engine]
       operationId: getEngineHealth
+      summary: Check engine health
       security: []
       parameters:
         - name: mode
@@ -580,6 +619,7 @@ paths:
     get:
       tags: [Engine]
       operationId: getEngineStatus
+      summary: Get engine status
       responses:
         '200':
           description: Safe engine version, capacity and storage summary.
@@ -590,6 +630,7 @@ paths:
     get:
       tags: [Diagnostics]
       operationId: listDiagnostics
+      summary: List diagnostic records
       parameters: [{ $ref: '#/components/parameters/Limit' }, { $ref: '#/components/parameters/Cursor' }]
       responses:
         '200':
@@ -601,6 +642,7 @@ paths:
     post:
       tags: [Diagnostics]
       operationId: createDiagnosticBundle
+      summary: Create a diagnostic support bundle
       security: [{ sessionCookie: [], csrfHeader: [], idempotencyKey: [] }]
       responses:
         '202':
@@ -617,6 +659,7 @@ paths:
     get:
       tags: [Diagnostics]
       operationId: getDiagnosticBundle
+      summary: Get a diagnostic support bundle
       responses:
         '200':
           description: Bundle state and authorised short-lived download link when ready.
@@ -628,6 +671,7 @@ paths:
     get:
       tags: [Engine]
       operationId: transferEventStream
+      summary: Open the authenticated transfer event stream
       description: WebSocket upgrade endpoint; authenticate with the same-origin session. Never put session tokens in query parameters.
       x-transferiq-protocol: websocket
       responses:
