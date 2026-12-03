@@ -12,7 +12,7 @@ from fastapi import FastAPI, Request, Response
 from fastapi.responses import FileResponse, JSONResponse
 
 from .database import apply_migrations, connect
-from . import auth, connections
+from . import auth, connections, protocols, vault
 
 ROOT = Path(__file__).resolve().parents[2]
 WEB = ROOT
@@ -289,6 +289,46 @@ async def delete_credential_route(connection_id: str, request: Request):
     except connections.ConnectionNotFound:
         return _error("Connection profile not found", 404)
     return Response(status_code=204)
+
+
+@app.get(API + "/connections/{connection_id}/browse")
+async def browse_remote_route(connection_id: str, request: Request, path: str = "/"):
+    if not _secure_request(request):
+        return _error("HTTPS is required for remote browsing", 400)
+    _, session = _session(request)
+    if session is None:
+        return _error("Authentication required", 401)
+    try:
+        profile = connections.get_connection(session["owner_id"], connection_id)
+        db = connect()
+        try:
+            row = db.execute(
+                "SELECT credential_ref FROM connection_profiles WHERE owner_id=? AND connection_id=? AND deleted_at IS NULL",
+                (session["owner_id"], connection_id),
+            ).fetchone()
+        finally:
+            db.close()
+        if row is None or not row["credential_ref"]:
+            return _error("This connection has no credential saved in the secure OS vault", 409)
+        credential = vault.get_credential(session["owner_id"], connection_id, row["credential_ref"])
+        entries = protocols.list_remote_directory(profile, credential, path)
+        safe_entries = [{"name": item["name"], "kind": item["type"], "size_bytes": item["size"],
+                         "modified_at": item["modified_at"], "permissions": None,
+                         "capabilities": ["browse"]} for item in entries]
+        return JSONResponse({"data": {"path": path, "entries": safe_entries},
+                             "page": {"limit": 200, "next_cursor": None}, "meta": _meta()})
+    except connections.ConnectionNotFound:
+        return _error("Connection profile not found", 404)
+    except vault.CredentialNotFound:
+        return _error("Saved credential is missing from the operating-system vault", 409)
+    except vault.CredentialStoreUnavailable:
+        return _error("Secure operating-system credential storage is unavailable", 503)
+    except protocols.ConnectionPolicyError as exc:
+        return _error(str(exc), 400)
+    except (ValueError, TypeError) as exc:
+        return _error(str(exc), 422)
+    except Exception:
+        return _error("Remote directory listing failed. Check server reachability, credentials and host trust.", 502)
 
 
 @app.get("/")
