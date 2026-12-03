@@ -12,7 +12,7 @@ from fastapi import FastAPI, Request, Response
 from fastapi.responses import FileResponse, JSONResponse
 
 from .database import apply_migrations, connect
-from . import auth, connections, protocols, vault
+from . import auth, connections, protocols, vault, transfers
 
 ROOT = Path(__file__).resolve().parents[2]
 WEB = ROOT
@@ -370,6 +370,52 @@ async def browse_remote_route(connection_id: str, request: Request, path: str = 
         return _error(str(exc), 422)
     except Exception:
         return _error("Remote directory listing failed. Check server reachability, credentials and host trust.", 502)
+
+
+
+@app.get(API + "/transfers")
+async def list_transfers_route(request: Request, limit: int = 100):
+    _, session = _session(request)
+    if session is None:
+        return _error("Authentication required", 401)
+    try:
+        rows = transfers.list_transfers(session["owner_id"], limit=limit)
+    except ValueError as exc:
+        return _error(str(exc), 422)
+    return JSONResponse({"data": rows, "page": {"limit": limit, "next_cursor": None}, "meta": _meta()})
+
+
+@app.post(API + "/transfers")
+async def create_transfer_route(request: Request):
+    if not _secure_request(request):
+        return _error("HTTPS is required for transfer creation", 400)
+    _, session = _session(request)
+    if session is None:
+        return _error("Authentication required", 401)
+    if not _csrf_valid(request):
+        return _error("CSRF validation failed", 403)
+    try:
+        body = await request.json()
+        row = transfers.create_transfer(session["owner_id"], body)
+        response = JSONResponse({"data": row, "meta": _meta()}, status_code=202)
+        response.headers["Location"] = API + "/transfers/" + row["id"]
+        return response
+    except ValueError as exc:
+        return _error(str(exc), 422)
+    except Exception:
+        return _error("Unable to create durable transfer job", 500)
+
+
+@app.get(API + "/transfers/{transfer_id}")
+async def get_transfer_route(transfer_id: str, request: Request):
+    _, session = _session(request)
+    if session is None:
+        return _error("Authentication required", 401)
+    try:
+        row = transfers.get_transfer(session["owner_id"], transfer_id)
+    except transfers.TransferNotFound:
+        return _error("Transfer not found", 404)
+    return JSONResponse({"data": row, "meta": _meta()})
 
 
 @app.get("/")
