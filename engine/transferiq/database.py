@@ -43,20 +43,16 @@ def apply_migrations(path: str | Path | None = None) -> list[int]:
     db = connect(path)
     applied: list[int] = []
     try:
-        db.execute("""CREATE TABLE IF NOT EXISTS schema_migrations (
-            version INTEGER PRIMARY KEY CHECK(version > 0),
-            name TEXT NOT NULL UNIQUE,
-            checksum TEXT NOT NULL,
-            applied_at INTEGER NOT NULL,
-            engine_version TEXT NOT NULL
-        )""")
         for migration in sorted(MIGRATIONS.glob("[0-9][0-9][0-9][0-9]_*.sql")):
             version = int(migration.name.split("_", 1)[0])
             source = migration.read_bytes()
             checksum = hashlib.sha256(source).hexdigest()
+            has_migration_table = db.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='schema_migrations'"
+            ).fetchone()
             existing = db.execute(
                 "SELECT name, checksum FROM schema_migrations WHERE version = ?", (version,)
-            ).fetchone()
+            ).fetchone() if has_migration_table else None
             if existing:
                 if existing["name"] != migration.name or existing["checksum"] != checksum:
                     raise RuntimeError(f"Applied migration {version} has changed; refusing startup")
