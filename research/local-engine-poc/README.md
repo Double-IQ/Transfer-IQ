@@ -1,12 +1,13 @@
 # TransferIQ local-engine communication PoC
 
-**Status:** Prototype source created; not yet executed or browser-tested.  
+**Status:** Source and automated HTTP/WebSocket contract tests committed; real-browser testing remains pending.  
 **Purpose:** Validate the simplest same-origin local transport before application architecture is finalised.
 
 ## What it tests
 
 - The local engine serves the browser page, HTTP API and WebSocket on one origin.
 - A one-time pairing code is printed by the engine and exchanged for a short-lived session token.
+- The pairing code is consumed on first successful use and cannot be replayed.
 - The browser calls an authenticated HTTP endpoint.
 - The browser authenticates a WebSocket and completes a ping/pong exchange.
 - The service binds to IPv4 loopback only.
@@ -22,12 +23,19 @@ cd research/local-engine-poc
 python -m venv .venv
 # Activate the virtual environment for your operating system.
 python -m pip install -r requirements.txt
+python -m pytest -q
 python app.py
 ```
 
 Open the exact loopback URL printed by the service, enter the one-time pairing code printed in the same terminal, then test the authenticated WebSocket.
 
-## Important test cases
+## Automated coverage
+
+The offline suite verifies health response, untrusted-origin rejection, single-use pairing, protected status access, expired-session rejection, and authenticated WebSocket ping/pong. GitHub Actions runs the suite on changes to this PoC.
+
+These tests exercise the ASGI application in-process. They do not prove browser permission behaviour, operating-system socket isolation, TLS behaviour, or compatibility with installed PWAs.
+
+## Browser test cases still required
 
 1. Correct and incorrect pairing code.
 2. Authenticated and unauthenticated HTTP status request.
