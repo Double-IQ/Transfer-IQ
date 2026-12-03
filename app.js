@@ -73,7 +73,7 @@
       }
       dialog.close();await loadProfiles();
       $("pageTitle").textContent="Site Manager";
-      $("pageSubtitle").textContent="Saved profiles are stored in the engine. Remote browsing and transfers are still being implemented.";
+      $("pageSubtitle").textContent="Saved profiles are stored in the engine. Select one and use Connect / Refresh to browse remote files; transfer jobs are next.";
       $("password").value="";
     }catch(e){alert("Could not save connection: "+e.message);}
   });
