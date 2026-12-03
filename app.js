@@ -53,10 +53,28 @@
     try{const result=await api("/connections");sites.splice(0,sites.length,...result.data);renderProfiles();}
     catch(e){$("pageSubtitle").textContent="Could not load saved sites: "+e.message;}
   }
+  async function refreshQueue(){
+    if(!authenticated)return;
+    try{
+      const result=await api("/transfers?limit=100");
+      const rows=$("queueRows");rows.replaceChildren();
+      $("queueCount").textContent=result.data.length+" items";
+      $("queueEmpty").hidden=result.data.length>0;
+      $("queueEmpty").textContent=result.data.length?"":"No transfer jobs have been queued yet.";
+      result.data.forEach(job=>{
+        const tr=document.createElement("tr");
+        const file=document.createElement("td");file.textContent=(job.direction==="upload"?job.source.path:job.source.path).split("/").pop()||job.source.path;
+        const direction=document.createElement("td");direction.textContent=job.direction==="upload"?"UPLOAD":"DOWNLOAD";
+        const state=document.createElement("td");state.textContent=job.state;
+        const progress=document.createElement("td");progress.textContent=job.state==="QUEUED"?"Waiting for worker":"—";
+        tr.append(file,direction,state,progress);rows.append(tr);
+      });
+    }catch(e){$("queueEmpty").hidden=false;$("queueEmpty").textContent="Could not load transfer queue: "+e.message;}
+  }
   function openSiteDialog(){ $("siteForm").reset();$("dialogTitle").textContent="New connection";$("port").value=$("protocol").value==="SFTP"?"22":"21";dialog.showModal();}
   $("newSite").addEventListener("click",openSiteDialog);
   $("openSites").addEventListener("click",openSiteDialog);
-  $("engineConnect").addEventListener("click",async()=>{await checkEngine();try{if(await ensureLogin())await loadProfiles();}catch(e){alert(e.message);}});
+  $("engineConnect").addEventListener("click",async()=>{await checkEngine();try{if(await ensureLogin()){await loadProfiles();await refreshQueue();}}catch(e){alert(e.message);}});
   $("protocol").addEventListener("change",()=>{$("port").value=$("protocol").value==="SFTP"?"22":"21";});
   $("siteForm").addEventListener("submit",async event=>{
     event.preventDefault();
@@ -94,7 +112,7 @@
   document.querySelectorAll(".nav-item").forEach(button=>button.addEventListener("click",()=>{
     document.querySelectorAll(".nav-item").forEach(item=>item.classList.toggle("active",item===button));
     const [title,subtitle]=pages[button.dataset.view];$("pageTitle").textContent=title;$("pageSubtitle").textContent=subtitle;
-    if(button.dataset.view==="sites")loadProfiles();
+    if(button.dataset.view==="sites")loadProfiles();\n    if(button.dataset.view==="queue"||button.dataset.view==="history")refreshQueue();
   }));
   $("chooseFiles").addEventListener("click",()=>{});
   $("settingsButton").addEventListener("click",()=>alert("Engine settings will be available as the authenticated engine workflow is completed."));
