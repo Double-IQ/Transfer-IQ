@@ -4,14 +4,14 @@ from transferiq.app import app
 client = TestClient(app)
 
 
-def test_health_reports_unimplemented_capabilities_honestly():
+def test_health_reports_implemented_capabilities_honestly():
     response = client.get("/api/health")
     assert response.status_code == 200
     body = response.json()
     assert body["status"] == "ready"
     assert body["capabilities"] == {
-        "connections": False,
-        "remote_browsing": False,
+        "connections": True,
+        "remote_browsing": True,
         "transfers": False,
     }
 
@@ -37,3 +37,16 @@ def test_repository_files_are_not_exposed():
 
 def test_unknown_paths_return_404():
     assert client.get("/does-not-exist").status_code == 404
+
+
+def test_remote_browse_requires_authenticated_https_session():
+    secure_client = TestClient(app, base_url="https://testserver")
+    response = secure_client.get("/api/v1/connections/not-a-profile/browse")
+    assert response.status_code == 401
+    assert response.json()["error"]["message"] == "Authentication required"
+
+
+def test_remote_browse_refuses_plain_http():
+    response = client.get("/api/v1/connections/not-a-profile/browse")
+    assert response.status_code == 400
+    assert response.json()["error"]["message"] == "HTTPS is required for remote browsing"
