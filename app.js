@@ -77,10 +77,13 @@
       $("password").value="";
     }catch(e){alert("Could not save connection: "+e.message);}
   });
-  $("connectionSelect").addEventListener("change",()=>{
-    const site=sites.find(x=>x.id===$("connectionSelect").value);
-    if(site){$("remotePath").textContent=site.host+":"+site.port;$("remoteFiles").innerHTML='<div class="empty-state"><span class="empty-icon">⌁</span><strong>Profile selected</strong><p>Remote browsing is not enabled yet. The saved profile is ready for the upcoming connect workflow.</p></div>';}
-  });
+  function currentSite(){return sites.find(x=>x.id===$("connectionSelect").value);}
+  function showRemoteMessage(title,detail){const box=document.createElement("div");box.className="empty-state";const strong=document.createElement("strong");strong.textContent=title;const p=document.createElement("p");p.textContent=detail;box.append(strong,p);$("remoteFiles").replaceChildren(box);}
+  function renderRemoteListing(listing){const container=$("remoteFiles");container.replaceChildren();if(!listing.entries.length){showRemoteMessage("Directory is empty","No files or folders were returned by the server.");return;}listing.entries.forEach(entry=>{const row=document.createElement("div");row.className="file-row";const name=document.createElement("span");name.textContent=(entry.kind==="directory"?"▰  ":"▤  ")+entry.name;const size=document.createElement("span");size.className="file-size";size.textContent=entry.kind==="directory"?"Folder":entry.size_bytes==null?"—":formatBytes(entry.size_bytes);row.append(name,size);container.append(row);});}
+  function formatBytes(value){if(value<1024)return value+" B";const units=["KB","MB","GB","TB"];let n=value/1024,i=0;while(n>=1024&&i<units.length-1){n/=1024;i++;}return n.toFixed(1)+" "+units[i];}
+  async function browseRemote(path="/"){const site=currentSite();if(!site){showRemoteMessage("Choose a connection","Select a saved site first.");return;}$('refreshRemote').disabled=true;showRemoteMessage("Connecting…","Requesting a remote directory listing from the engine.");try{const result=await api("/connections/"+encodeURIComponent(site.id)+"/browse?path="+encodeURIComponent(path));renderRemoteListing(result.data);$("remotePath").textContent=site.host+":"+site.port+result.data.path;}catch(e){showRemoteMessage("Could not list remote files",e.message);}finally{$("refreshRemote").disabled=false;}}
+  $("connectionSelect").addEventListener("change",()=>{const site=currentSite();$("refreshRemote").disabled=!site;if(site){$("remotePath").textContent=site.host+":"+site.port;showRemoteMessage("Ready to connect","Press Refresh to securely connect and load this server's directory.");}else{$("remotePath").textContent="Not connected";showRemoteMessage("No server connected","Choose a saved site and connect to view its remote files.");}});
+  $("refreshRemote").addEventListener("click",()=>browseRemote("/"));
   document.querySelectorAll(".nav-item").forEach(button=>button.addEventListener("click",()=>{
     document.querySelectorAll(".nav-item").forEach(item=>item.classList.toggle("active",item===button));
     const [title,subtitle]=pages[button.dataset.view];$("pageTitle").textContent=title;$("pageSubtitle").textContent=subtitle;
