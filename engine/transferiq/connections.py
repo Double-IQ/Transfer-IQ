@@ -253,3 +253,39 @@ def replace_connection_credential(owner_id: str, connection_id: str, credential:
         except Exception:
             pass
     return result
+
+
+def delete_connection_credential(owner_id: str, connection_id: str, *, path=None) -> dict[str, Any]:
+    """Detach a profile credential transactionally, then retire its vault entry."""
+    from .vault import delete_credential
+    db = connect(path)
+    old_ref = None
+    try:
+        db.execute("BEGIN IMMEDIATE")
+        row = db.execute(
+            "SELECT * FROM connection_profiles WHERE owner_id=? AND connection_id=? AND deleted_at IS NULL",
+            (owner_id, connection_id),
+        ).fetchone()
+        if row is None:
+            raise ConnectionNotFound(connection_id)
+        old_ref = row["credential_ref"]
+        now = max(int(time.time()), row["updated_at"])
+        db.execute(
+            "UPDATE connection_profiles SET credential_ref=NULL, authentication_method='password', updated_at=?, version=version+1 WHERE owner_id=? AND connection_id=?",
+            (now, owner_id, connection_id),
+        )
+        db.commit()
+        result = _public(db.execute("SELECT * FROM connection_profiles WHERE owner_id=? AND connection_id=?", (owner_id, connection_id)).fetchone())
+    except Exception:
+        if db.in_transaction:
+            db.rollback()
+        raise
+    finally:
+        db.close()
+    if old_ref:
+        try:
+            delete_credential(owner_id, connection_id, old_ref)
+        except Exception:
+            # Profile no longer references the secret; cleanup can be retried safely.
+            pass
+    return result
