@@ -51,3 +51,16 @@ def test_modified_applied_migration_is_rejected(tmp_path, monkeypatch):
     with pytest.raises(RuntimeError, match="has changed"):
         apply_migrations(path)
     monkeypatch.setattr(database, "MIGRATIONS", original)
+
+\n\ndef test_engine_startup_initializes_private_database(tmp_path, monkeypatch):
+    monkeypatch.setenv("TRANSFERIQ_DATA_DIR", str(tmp_path / "private-data"))
+    from fastapi.testclient import TestClient
+    from transferiq.app import app
+
+    with TestClient(app) as client:
+        response = client.get("/api/health")
+        assert response.status_code == 200
+        assert response.json()["persistence"] == "ready"
+    db_path = tmp_path / "private-data" / "transferiq.sqlite3"
+    assert db_path.is_file()
+    assert db_path.stat().st_mode & 0o777 == 0o600
