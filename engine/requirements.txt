@@ -5,3 +5,4 @@ httpx>=0.27,<1
 paramiko>=3.5,<5
 keyring>=25,<26
 pyftpdlib>=2,<3
+argon2-cffi>=23,<26
