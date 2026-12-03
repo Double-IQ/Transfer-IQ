@@ -3264,3 +3264,8 @@ Added `research/installation-packaging-and-updates.md` defining per-user Windows
 #### Protocol harness offline validation
 
 Added `research/protocol-poc/test_protocol_harness.py` and `.github/workflows/protocol-poc.yml`. CI compiles the FTP/explicit-FTPS/SFTP harness, checks its help/argument surface without contacting a server, and runs offline unit tests for required configuration, chunked SHA-256 hashing and pass/fail reporting. This validates the harness mechanics only; it does not establish FTP/FTPS/SFTP interoperability. Live protocol tests remain pending controlled test-server access and explicit test credentials.
+
+
+#### Local-engine transport PoC automated contract tests
+
+Hardened the local-engine research PoC so its bootstrap pairing code is consumed by the first successful pairing and cannot be replayed. Added automated tests for health, untrusted-origin rejection, single-use pairing, authenticated status access, expired-session rejection and authenticated WebSocket ping/pong. Added a dedicated GitHub Actions workflow to compile and test the PoC on changes. The test suite exercises the ASGI application in-process only: real browser/PWA behaviour, browser permissions, OS-level isolation and TLS remain unverified. No filesystem or transfer operations are exposed, and this is not production authentication.
