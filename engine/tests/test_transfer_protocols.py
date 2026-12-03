@@ -11,7 +11,7 @@ def test_transfer_rejects_invalid_direction_and_unsafe_path():
     with pytest.raises(ValueError,match="direction"):
         transfer_protocols.transfer_remote_file(profile,{"method":"password","password":"secret"},io.BytesIO(),"/file","sync")
     with pytest.raises(ValueError,match="traversal"):
-        transfer_protocols.transfer_remote_file(profile,{"method":"password","password":"secret"},io.BytesIO(),"../file","upload")
+        transfer_protocols.transfer_remote_file(profile,{"method":"password","password":"secret"},io.BytesIO(),"/../file","upload")
 
 
 def test_ftp_upload_streams_and_reports_cumulative_progress(monkeypatch):
