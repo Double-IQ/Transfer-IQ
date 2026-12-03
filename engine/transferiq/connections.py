@@ -28,7 +28,7 @@ def _validate(data: dict[str, Any], *, partial: bool = False) -> dict[str, Any]:
         raise ValueError("Unknown connection profile field")
     result = dict(data)
     required = set() if partial else {"name", "protocol", "host", "port", "username"}
-    if required:
+    if required - set(data):
         raise ValueError("Missing required connection profile fields")
     if "name" in result and (not isinstance(result["name"], str) or not result["name"].strip() or len(result["name"]) > 120):
         raise ValueError("Invalid connection name")
