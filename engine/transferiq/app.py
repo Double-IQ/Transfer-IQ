@@ -4,19 +4,22 @@ This first application slice serves the PWA and a minimal health endpoint.
 Protocol adapters and authenticated file operations are deliberately not
 exposed until their implementation and tests are ready.
 """
+from contextlib import asynccontextmanager
 from pathlib import Path
 from fastapi import FastAPI
 from fastapi.responses import FileResponse, JSONResponse
 
+from .database import apply_migrations
+
 ROOT = Path(__file__).resolve().parents[2]
 WEB = ROOT
 
-app = FastAPI(title="TransferIQ Engine", docs_url=None, redoc_url=None, openapi_url=None)
+@asynccontextmanager\nasync def lifespan(_app):\n    apply_migrations()\n    yield\n\n\napp = FastAPI(title="TransferIQ Engine", docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
 
 
 @app.get("/api/health")
 async def health():
-    return JSONResponse({"service": "TransferIQ Engine", "status": "ready", "capabilities": {"connections": False, "remote_browsing": False, "transfers": False}})
+    return JSONResponse({"service": "TransferIQ Engine", "status": "ready", "persistence": "ready", "capabilities": {"connections": False, "remote_browsing": False, "transfers": False}})
 
 
 @app.get("/")
