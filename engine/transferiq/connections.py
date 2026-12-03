@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import ipaddress
 import json
-import re
 import time
 import uuid
 from typing import Any
@@ -27,7 +26,7 @@ def _validate(data: dict[str, Any], *, partial: bool = False) -> dict[str, Any]:
     if set(data) - allowed:
         raise ValueError("Unknown connection profile field")
     result = dict(data)
-    required = {"name", "protocol", "host", "port", "username"} - (set(data) if partial else set())
+    required = set() if partial else {"name", "protocol", "host", "port", "username"}
     if required:
         raise ValueError("Missing required connection profile fields")
     if "name" in result and (not isinstance(result["name"], str) or not result["name"].strip() or len(result["name"]) > 120):
