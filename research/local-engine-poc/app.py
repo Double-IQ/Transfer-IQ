@@ -17,7 +17,8 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 ROOT = Path(__file__).resolve().parent
 PORT = 8765
 ALLOWED_ORIGINS = {f"http://127.0.0.1:{PORT}", f"http://localhost:{PORT}"}
-PAIRING_CODE = secrets.token_urlsafe(12)
+PAIRING_CODE = secrets.token_urlsafe(24)
+PAIRING_CODE_USED = False
 SESSIONS: dict[str, float] = {}
 SESSION_TTL_SECONDS = 8 * 60 * 60
 
@@ -67,10 +68,13 @@ async def pair(
     payload: dict,
     origin: str | None = Header(default=None),
 ):
+    global PAIRING_CODE_USED
     check_origin(origin)
     supplied = payload.get("pairing_code")
-    if not isinstance(supplied, str) or not secrets.compare_digest(supplied, PAIRING_CODE):
-        raise HTTPException(status_code=401, detail="Pairing code rejected")
+    if PAIRING_CODE_USED or not isinstance(supplied, str) or not secrets.compare_digest(supplied, PAIRING_CODE):
+        raise HTTPException(status_code=401, detail="Pairing code rejected or already used")
+    # Consume the bootstrap capability before issuing a session: it cannot be replayed.
+    PAIRING_CODE_USED = True
     return {"access_token": issue_session(), "expires_in": SESSION_TTL_SECONDS}
 
 
@@ -91,7 +95,6 @@ async def websocket_endpoint(websocket: WebSocket):
 
     await websocket.accept()
     try:
-        # Authenticate immediately after upgrade; no application data is sent first.
         auth = await asyncio.wait_for(websocket.receive_json(), timeout=5)
         token = auth.get("access_token") if isinstance(auth, dict) else None
         if not valid_session(token):
