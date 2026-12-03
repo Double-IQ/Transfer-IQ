@@ -70,12 +70,12 @@ def test_expired_session_is_rejected_and_removed():
 def test_websocket_requires_valid_session_and_supports_ping():
     test_client = client()
     with pytest.raises(WebSocketDisconnect):
-        with test_client.websocket_connect("/ws", headers={"Origin": ORIGIN}) as websocket:
+        with test_client.websocket_connect("/ws", headers={"Origin": ORIGIN, "Host": "127.0.0.1:8765"}) as websocket:
             websocket.send_json({"access_token": "not-a-session"})
             websocket.receive_json()
 
     token = local_engine.issue_session()
-    with test_client.websocket_connect("/ws", headers={"Origin": ORIGIN}) as websocket:
+    with test_client.websocket_connect("/ws", headers={"Origin": ORIGIN, "Host": "127.0.0.1:8765"}) as websocket:
         websocket.send_json({"access_token": token})
         assert websocket.receive_json()["type"] == "authenticated"
         websocket.send_json({"type": "ping"})
