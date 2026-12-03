@@ -3269,3 +3269,6 @@ Added `research/protocol-poc/test_protocol_harness.py` and `.github/workflows/pr
 #### Local-engine transport PoC automated contract tests
 
 Hardened the local-engine research PoC so its bootstrap pairing code is consumed by the first successful pairing and cannot be replayed. Added automated tests for health, untrusted-origin rejection, single-use pairing, authenticated status access, expired-session rejection and authenticated WebSocket ping/pong. Added a dedicated GitHub Actions workflow to compile and test the PoC on changes. The test suite exercises the ASGI application in-process only: real browser/PWA behaviour, browser permissions, OS-level isolation and TLS remain unverified. No filesystem or transfer operations are exposed, and this is not production authentication.
+
+
+The local-engine transport PoC now has six passing automated ASGI tests in GitHub Actions (run #3, Python 3.12). The suite caught and resolved a test-host mismatch before passing. It covers single-use pairing and HTTP/WebSocket authentication contracts only; browser and OS-level validation remain open.
