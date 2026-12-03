@@ -20,7 +20,7 @@ def test_first_owner_setup_consumes_one_time_proof_and_issues_session(tmp_path):
     assert session["owner_id"]
     with pytest.raises(SetupUnavailable):
         issue_setup_proof(path=path, now=1003)
-    with pytest.raises(AuthenticationFailed):
+    with pytest.raises(SetupUnavailable):
         setup_owner(proof, "another-long-password", path=path, now=1004)
 
 
