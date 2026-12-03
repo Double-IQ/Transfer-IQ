@@ -3259,3 +3259,8 @@ Added `research/pwa-interface-and-ux.md` defining the responsive application she
 ## Installation, packaging and update lifecycle
 
 Added `research/installation-packaging-and-updates.md` defining per-user Windows/Linux/macOS deployment, optional managed service modes, signed release channels, engine/API compatibility, staged verified updates, transfer-safe restarts, rollback boundaries, uninstall/data preservation and supply-chain controls. Includes PK-01–PK-18 acceptance tests. This remains a design contract; no installer or updater is claimed implemented.
+
+
+#### Protocol harness offline validation
+
+Added `research/protocol-poc/test_protocol_harness.py` and `.github/workflows/protocol-poc.yml`. CI compiles the FTP/explicit-FTPS/SFTP harness, checks its help/argument surface without contacting a server, and runs offline unit tests for required configuration, chunked SHA-256 hashing and pass/fail reporting. This validates the harness mechanics only; it does not establish FTP/FTPS/SFTP interoperability. Live protocol tests remain pending controlled test-server access and explicit test credentials.
