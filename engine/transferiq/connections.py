@@ -197,3 +197,59 @@ def delete_connection(owner_id: str, connection_id: str, expected_version: int, 
             raise ConnectionNotFound(connection_id)
     finally:
         db.close()
+
+
+def replace_connection_credential(owner_id: str, connection_id: str, credential: dict[str, Any], *, path=None) -> dict[str, Any]:
+    """Store the new secret in the OS vault, switch its DB reference, then retire the old one."""
+    from .vault import delete_credential, store_credential
+
+    db = connect(path)
+    new_ref = None
+    old_ref = None
+    try:
+        row = db.execute(
+            "SELECT * FROM connection_profiles WHERE owner_id=? AND connection_id=? AND deleted_at IS NULL",
+            (owner_id, connection_id),
+        ).fetchone()
+        if row is None:
+            raise ConnectionNotFound(connection_id)
+        method = credential.get("method") if isinstance(credential, dict) else None
+        if row["protocol"] in {"ftp", "ftps_explicit"} and method != "password":
+            raise ValueError("FTP and FTPS profiles require password authentication")
+        if row["protocol"] == "sftp" and method not in {"password", "private_key"}:
+            raise ValueError("SFTP requires password or private-key authentication")
+        new_ref = store_credential(owner_id, connection_id, credential)
+        old_ref = row["credential_ref"]
+        now = max(int(time.time()), row["updated_at"])
+        db.execute("BEGIN IMMEDIATE")
+        cursor = db.execute(
+            """UPDATE connection_profiles
+            SET credential_ref=?, authentication_method=?, updated_at=?, version=version+1
+            WHERE owner_id=? AND connection_id=? AND version=? AND deleted_at IS NULL""",
+            (new_ref, method, now, owner_id, connection_id, row["version"]),
+        )
+        if cursor.rowcount != 1:
+            raise ConnectionConflict("Connection profile changed during credential replacement")
+        updated = db.execute(
+            "SELECT * FROM connection_profiles WHERE owner_id=? AND connection_id=?",
+            (owner_id, connection_id),
+        ).fetchone()
+        db.commit()
+        result = _public(updated)
+    except Exception:
+        if db.in_transaction:
+            db.rollback()
+        if new_ref is not None:
+            try:
+                delete_credential(owner_id, connection_id, new_ref)
+            except Exception:
+                pass
+        raise
+    finally:
+        db.close()
+    if old_ref:
+        try:
+            delete_credential(owner_id, connection_id, old_ref)
+        except Exception:
+            pass
+    return result
