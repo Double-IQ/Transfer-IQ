@@ -19,6 +19,7 @@ The project is in active application implementation. The repository contains the
 The engine now also contains:
 - Owner-scoped connection profile persistence with version checks, soft deletion and safe API-shaped profile data.
 - A fail-closed OS credential-vault adapter using the platform keyring; no plaintext or SQLite fallback is permitted. Profile credential replacement stores a vault reference rather than the secret in SQLite.
+- Argon2 owner-password hashing, one-time first-owner setup proofs (hashed, five-minute expiry and single use), hashed opaque session tokens, sliding idle expiry, absolute expiry and logout primitives.
 - FTP and explicit-FTPS directory-listing adapters using system certificate validation.
 - SFTP directory-listing adapter using Paramiko and strict known-hosts verification (unknown SSH host keys are rejected; they are never auto-accepted).
 - Outbound destination screening and address pinning for protocol sockets; private destinations are rejected by default, with an explicit local-network policy flag available to the engine layer.
@@ -26,7 +27,7 @@ The engine now also contains:
 
 **Important implementation boundary:** these are engine modules and tested primitives, not yet an end-to-end connected product. The PWA does not yet authenticate to the engine, create/manage profiles through API routes, store credentials in an OS credential vault, invoke protocol adapters from authenticated requests, or display remote listings. Local filesystem browsing, upload/download execution and the persistent transfer queue are also still outstanding. The health endpoint continues to report connection, remote-browsing and transfer capabilities as unavailable until those integrated paths are implemented.
 
-Latest application CI is being used to validate each slice. The next integration work is first-owner authentication/session security, secure credential-provider integration, connection API routes and authenticated remote-browse operations. Research expansion remains paused unless it directly unblocks implementation.
+Latest application CI is being used to validate each slice. The next integration work is trusted first-run proof provisioning, HTTPS loopback and CSRF enforcement, authenticated HTTP routes for profile/credential operations, and authenticated remote-browse operations. Research expansion remains paused unless it directly unblocks implementation.
 
 
 # 1. Product vision and scope
