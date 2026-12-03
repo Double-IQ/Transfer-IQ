@@ -63,8 +63,7 @@ def apply_migrations(path: str | Path | None = None) -> list[int]:
                 continue
             script = source.decode("utf-8")
             try:
-                db.execute("BEGIN IMMEDIATE")
-                db.executescript(script)
+                db.executescript("BEGIN IMMEDIATE;\\n" + script)
                 db.execute(
                     "INSERT INTO schema_migrations(version,name,checksum,applied_at,engine_version) VALUES(?,?,?,?,?)",
                     (version, migration.name, checksum, int(time.time()), ENGINE_VERSION),
