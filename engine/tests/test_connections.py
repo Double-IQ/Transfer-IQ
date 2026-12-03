@@ -81,3 +81,36 @@ def test_rejects_uri_like_host_and_invalid_protocol(tmp_path):
     bad = _profile() | {"protocol": "http"}
     with pytest.raises(ValueError):
         create_connection("owner-a", bad, path=path)
+
+
+from transferiq import vault
+from transferiq.connections import replace_connection_credential
+
+
+def test_profile_secret_reference_uses_os_vault_not_sqlite(tmp_path, monkeypatch):
+    path = tmp_path / "db.sqlite3"
+    _owner(path)
+    profile = create_connection("owner-a", _profile(), path=path)
+    records = {}
+    class SecureBackend:
+        priority = 1
+    monkeypatch.setattr(vault.keyring, "get_keyring", lambda: SecureBackend())
+    monkeypatch.setattr(vault.keyring, "set_password", lambda service, account, value: records.__setitem__((service, account), value))
+    monkeypatch.setattr(vault.keyring, "get_password", lambda service, account: records.get((service, account)))
+    monkeypatch.setattr(vault.keyring, "delete_password", lambda service, account: records.pop((service, account), None))
+
+    updated = replace_connection_credential(
+        "owner-a", profile["id"], {"method": "password", "password": "do-not-store-in-sqlite"}, path=path
+    )
+    assert updated["secret_configured"] is True
+    assert updated["authentication_method"] == "password"
+    assert updated["version"] == profile["version"] + 1
+    db = connect(path)
+    try:
+        row = db.execute("SELECT credential_ref FROM connection_profiles WHERE connection_id=?", (profile["id"],)).fetchone()
+        assert row["credential_ref"] == next(iter(records))[1].split(":")[-1]
+        raw = db.execute("SELECT * FROM connection_profiles WHERE connection_id=?", (profile["id"],)).fetchone()
+        assert "do-not-store-in-sqlite" not in str(dict(raw))
+    finally:
+        db.close()
+    assert vault.get_credential("owner-a", profile["id"], updated_ref := row["credential_ref"])["password"] == "do-not-store-in-sqlite"
