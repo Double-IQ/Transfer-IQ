@@ -14,11 +14,19 @@
 
 ## Immediate MVP implementation status — 2026-12-03
 
-The project has moved from research-only work into the first runnable application slice. The repository now contains a root-level TransferIQ PWA shell (`index.html`, `styles.css`, `app.js`, manifest and service worker) and a Python/FastAPI engine entry point under `engine/transferiq/app.py`. The engine serves the PWA on loopback and exposes a health endpoint. The interface includes workspace navigation, a dual-pane file view, connection profile form, queue area and engine status.
+The project is in active application implementation. The repository contains the responsive PWA shell and a Python/FastAPI engine that serves it, reports health, and initializes the existing SQLite schema on startup. The database uses restrictive local file permissions, WAL mode, foreign-key enforcement and checksum-verified migrations.
 
-**Verified scope boundary:** the current UI is an early shell. Connection profiles are held only in the browser session and are not sent to the engine. FTP/FTPS/SFTP connections, remote directory listing, local filesystem browsing through the engine, uploads, downloads and persistent queue execution are not implemented yet. The engine health response explicitly reports these capabilities as unavailable. No production-ready app or usable transfer client is being claimed.
+The engine now also contains:
+- Owner-scoped, secret-free connection profile persistence with version checks, soft deletion and API-shaped safe profile data.
+- FTP and explicit-FTPS directory-listing adapters using system certificate validation.
+- SFTP directory-listing adapter using Paramiko and strict known-hosts verification (unknown SSH host keys are rejected; they are never auto-accepted).
+- Outbound destination screening and address pinning for protocol sockets; private destinations are rejected by default, with an explicit local-network policy flag available to the engine layer.
+- Remote path validation and FTP passive-mode handling that ignores the server-advertised PASV host and reuses the validated control-peer address.
 
-Automated tests cover PWA delivery, public asset serving, health capability reporting and rejection of repository-source paths. GitHub Actions workflow: `.github/workflows/application-shell.yml`. The first implementation priority is now the end-to-end connection and remote-browsing vertical slice, followed by real upload/download jobs; research expansion is paused unless required to unblock implementation.
+**Important implementation boundary:** these are engine modules and tested primitives, not yet an end-to-end connected product. The PWA does not yet authenticate to the engine, create/manage profiles through API routes, store credentials in an OS credential vault, invoke protocol adapters from authenticated requests, or display remote listings. Local filesystem browsing, upload/download execution and the persistent transfer queue are also still outstanding. The health endpoint continues to report connection, remote-browsing and transfer capabilities as unavailable until those integrated paths are implemented.
+
+Latest application CI is being used to validate each slice. The next integration work is first-owner authentication/session security, secure credential-provider integration, connection API routes and authenticated remote-browse operations. Research expansion remains paused unless it directly unblocks implementation.
+
 
 # 1. Product vision and scope
 
