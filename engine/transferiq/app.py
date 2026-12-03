@@ -187,6 +187,110 @@ async def create_connection_route(request: Request):
     return JSONResponse({"data": row, "meta": _meta()}, status_code=201)
 
 
+
+@app.get(API + "/connections/{connection_id}")
+async def get_connection_route(connection_id: str, request: Request):
+    _, session = _session(request)
+    if session is None:
+        return _error("Authentication required", 401)
+    try:
+        row = connections.get_connection(session["owner_id"], connection_id)
+    except connections.ConnectionNotFound:
+        return _error("Connection profile not found", 404)
+    response = JSONResponse({"data": row, "meta": _meta()})
+    response.headers["ETag"] = f'"{row["version"]}"'
+    return response
+
+
+@app.patch(API + "/connections/{connection_id}")
+async def update_connection_route(connection_id: str, request: Request):
+    if not _secure_request(request):
+        return _error("HTTPS is required", 400)
+    _, session = _session(request)
+    if session is None:
+        return _error("Authentication required", 401)
+    if not _csrf_valid(request):
+        return _error("CSRF validation failed", 403)
+    match = request.headers.get("if-match", "").strip('"')
+    if not match.isdigit():
+        return _error("If-Match profile version is required", 428)
+    try:
+        body = await request.json()
+        row = connections.update_connection(session["owner_id"], connection_id, int(match), body)
+    except connections.ConnectionNotFound:
+        return _error("Connection profile not found", 404)
+    except connections.ConnectionConflict:
+        return _error("Connection profile version conflict", 412)
+    except ValueError as exc:
+        return _error(str(exc), 422)
+    except Exception:
+        return _error("Unable to update connection profile", 500)
+    response = JSONResponse({"data": row, "meta": _meta()})
+    response.headers["ETag"] = f'"{row["version"]}"'
+    return response
+
+
+@app.delete(API + "/connections/{connection_id}")
+async def delete_connection_route(connection_id: str, request: Request):
+    if not _secure_request(request):
+        return _error("HTTPS is required", 400)
+    _, session = _session(request)
+    if session is None:
+        return _error("Authentication required", 401)
+    if not _csrf_valid(request):
+        return _error("CSRF validation failed", 403)
+    match = request.headers.get("if-match", "").strip('"')
+    if not match.isdigit():
+        return _error("If-Match profile version is required", 428)
+    try:
+        connections.delete_connection(session["owner_id"], connection_id, int(match))
+    except connections.ConnectionNotFound:
+        return _error("Connection profile not found", 404)
+    except connections.ConnectionConflict:
+        return _error("Connection profile version conflict", 412)
+    return Response(status_code=204)
+
+
+@app.post(API + "/connections/{connection_id}/credential")
+async def replace_credential_route(connection_id: str, request: Request):
+    if not _secure_request(request):
+        return _error("HTTPS is required", 400)
+    _, session = _session(request)
+    if session is None:
+        return _error("Authentication required", 401)
+    if not _csrf_valid(request):
+        return _error("CSRF validation failed", 403)
+    try:
+        body = await request.json()
+        row = connections.replace_connection_credential(session["owner_id"], connection_id, body)
+    except connections.ConnectionNotFound:
+        return _error("Connection profile not found", 404)
+    except ValueError as exc:
+        return _error(str(exc), 422)
+    except Exception as exc:
+        from .vault import CredentialStoreUnavailable
+        if isinstance(exc, CredentialStoreUnavailable):
+            return _error("Secure operating-system credential storage is unavailable", 503)
+        return _error("Unable to save credential securely", 500)
+    return JSONResponse({"data": {"secret_configured": row["secret_configured"]}, "meta": _meta()})
+
+
+@app.delete(API + "/connections/{connection_id}/credential")
+async def delete_credential_route(connection_id: str, request: Request):
+    if not _secure_request(request):
+        return _error("HTTPS is required", 400)
+    _, session = _session(request)
+    if session is None:
+        return _error("Authentication required", 401)
+    if not _csrf_valid(request):
+        return _error("CSRF validation failed", 403)
+    try:
+        connections.delete_connection_credential(session["owner_id"], connection_id)
+    except connections.ConnectionNotFound:
+        return _error("Connection profile not found", 404)
+    return Response(status_code=204)
+
+
 @app.get("/")
 async def home():
     return FileResponse(WEB / "index.html")
