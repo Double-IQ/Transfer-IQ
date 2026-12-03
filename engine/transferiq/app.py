@@ -70,7 +70,7 @@ def _csrf_valid(request: Request) -> bool:
 @app.get("/api/health")
 async def health():
     return JSONResponse({"service": "TransferIQ Engine", "status": "ready", "persistence": "ready",
-                         "capabilities": {"connections": False, "remote_browsing": False, "transfers": False}})
+                         "capabilities": {"connections": True, "remote_browsing": True, "transfers": False}})
 
 
 @app.post(API + "/auth/setup")
