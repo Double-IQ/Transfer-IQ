@@ -1,0 +1,76 @@
+"""Owner-scoped durable transfer queue records.
+
+Execution is deliberately separate: queued records survive engine restarts and
+are claimed only by a future worker after local-root and protocol adapters exist.
+"""
+from __future__ import annotations
+import json
+import time
+import uuid
+from pathlib import PurePosixPath
+from .database import connect
+
+class TransferNotFound(LookupError): pass
+
+def _endpoint(value, expected, owner_id, db):
+    if not isinstance(value, dict) or value.get("kind") != expected or set(value) != ({"kind","root_id","path"} if expected=="local" else {"kind","connection_id","path"}):
+        raise ValueError("Transfer endpoints do not match the selected direction")
+    path=value.get("path")
+    if not isinstance(path,str) or not path or len(path)>4096 or "\x00" in path or "\\" in path:
+        raise ValueError("Invalid transfer path")
+    if expected=="local":
+        if path.startswith("/") or any(part in {".",".."} for part in PurePosixPath(path).parts):
+            raise ValueError("Local paths must be relative and cannot traverse")
+        row=db.execute("SELECT 1 FROM filesystem_roots WHERE owner_id=? AND root_id=? AND disabled_at IS NULL",(owner_id,value["root_id"])).fetchone()
+    else:
+        if not path.startswith("/") or ".." in PurePosixPath(path).parts:
+            raise ValueError("Remote paths must be absolute and cannot traverse")
+        row=db.execute("SELECT 1 FROM connection_profiles WHERE owner_id=? AND connection_id=? AND deleted_at IS NULL",(owner_id,value["connection_id"])).fetchone()
+    if row is None: raise ValueError("Transfer endpoint is unavailable or not owned by this account")
+    return value
+
+def _public(row):
+    return {"id":row["job_id"],"operation":row["operation"],"direction":row["direction"],
+      "source":{"kind":row["source_kind"],"root_id":row["source_root_id"],"connection_id":row["source_connection_id"],"path":row["source_relative_path"]},
+      "destination":{"kind":row["destination_kind"],"root_id":row["destination_root_id"],"connection_id":row["destination_connection_id"],"path":row["destination_relative_path"]},
+      "state":row["state"],"state_version":row["state_version"],"attempt_number":0,
+      "created_at":row["created_at"],"updated_at":row["updated_at"],"bytes_confirmed":0,
+      "total_bytes":None,"capabilities_used":[],"verification":{"mode":row["verification_policy"]},
+      "conflict_policy":row["conflict_policy"],"state_reason":row["state_reason"]}
+
+def create_transfer(owner_id, payload, *, path=None):
+    if not isinstance(payload,dict) or set(payload)!={"operation","direction","source","destination","conflict_policy","verification"}:
+        raise ValueError("Invalid transfer request")
+    if payload["operation"]!="copy" or payload["direction"] not in {"upload","download"}: raise ValueError("Unsupported transfer operation")
+    if payload["conflict_policy"] not in {"ask","overwrite","skip","rename"}: raise ValueError("Invalid conflict policy")
+    verification=payload["verification"]
+    if not isinstance(verification,dict) or set(verification)!={"mode"} or verification["mode"] not in {"none","size","checksum"}: raise ValueError("Invalid verification policy")
+    source_kind,destination_kind=("local","remote") if payload["direction"]=="upload" else ("remote","local")
+    now=int(time.time()); job_id=str(uuid.uuid4()); db=connect(path)
+    try:
+        db.execute("BEGIN IMMEDIATE")
+        src=_endpoint(payload["source"],source_kind,owner_id,db); dst=_endpoint(payload["destination"],destination_kind,owner_id,db)
+        db.execute("""INSERT INTO transfer_jobs(job_id,owner_id,operation,source_kind,source_root_id,source_connection_id,source_relative_path,destination_kind,destination_root_id,destination_connection_id,destination_relative_path,direction,conflict_policy,verification_policy,state,created_at,updated_at)
+          VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?, 'QUEUED',?,?)""",
+          (job_id,owner_id,"copy",source_kind,src.get("root_id"),src.get("connection_id"),src["path"],destination_kind,dst.get("root_id"),dst.get("connection_id"),dst["path"],payload["direction"],payload["conflict_policy"],verification["mode"],now,now))
+        row=db.execute("SELECT * FROM transfer_jobs WHERE job_id=?",(job_id,)).fetchone(); db.commit(); return _public(row)
+    except Exception:
+        if db.in_transaction: db.rollback()
+        raise
+    finally: db.close()
+
+def list_transfers(owner_id, *, limit=100, path=None):
+    if not isinstance(limit,int) or not 1<=limit<=200: raise ValueError("Invalid transfer page limit")
+    db=connect(path)
+    try:
+        rows=db.execute("SELECT * FROM transfer_jobs WHERE owner_id=? AND deleted_at IS NULL ORDER BY created_at DESC,job_id LIMIT ?",(owner_id,limit)).fetchall()
+        return [_public(row) for row in rows]
+    finally: db.close()
+
+def get_transfer(owner_id, job_id, *, path=None):
+    db=connect(path)
+    try:
+        row=db.execute("SELECT * FROM transfer_jobs WHERE owner_id=? AND job_id=? AND deleted_at IS NULL",(owner_id,job_id)).fetchone()
+        if row is None: raise TransferNotFound(job_id)
+        return _public(row)
+    finally: db.close()
