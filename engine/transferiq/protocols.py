@@ -91,7 +91,13 @@ def list_ftp_directory(
         if isinstance(client, ftplib.FTP_TLS):
             client.prot_p()
         # Ignore the server-supplied PASV address: always use the pinned control peer.
-        client.makepasv = lambda: (target.address, client.port)
+        original_makepasv = client.makepasv
+        def pinned_makepasv():
+            _server_advertised_host, data_port = original_makepasv()
+            if not 1 <= data_port <= 65535:
+                raise ConnectionPolicyError("FTP server returned an invalid passive data port")
+            return target.address, data_port
+        client.makepasv = pinned_makepasv
         rows: list[dict[str, Any]] = []
         try:
             for name, facts in client.mlsd(remote_path):
@@ -147,7 +153,6 @@ def list_sftp_directory(
         if password is not None:
             kwargs["password"] = password
         else:
-            kwargs["pkey"] = paramiko.PKey.from_path if False else None
             key_stream = io.StringIO(private_key_pem)
             key_errors = []
             for key_type in (paramiko.Ed25519Key, paramiko.ECDSAKey, paramiko.RSAKey):
