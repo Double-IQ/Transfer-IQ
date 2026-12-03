@@ -27,7 +27,7 @@ async def home():
 @app.get("/{asset_path:path}")
 async def assets(asset_path: str):
     candidate = (WEB / asset_path).resolve()
-    if candidate.parent != WEB.resolve() or not candidate.is_file():
+    if asset_path not in {"styles.css", "app.js", "manifest.webmanifest", "sw.js"} or candidate.parent != WEB.resolve() or not candidate.is_file():
         return JSONResponse({"detail": "Not found"}, status_code=404)
     return FileResponse(candidate)
 
