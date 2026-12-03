@@ -17,11 +17,12 @@
 The project is in active application implementation. The repository contains the responsive PWA shell and a Python/FastAPI engine that serves it, reports health, and initializes the existing SQLite schema on startup. The database uses restrictive local file permissions, WAL mode, foreign-key enforcement and checksum-verified migrations.
 
 The engine now also contains:
-- Owner-scoped, secret-free connection profile persistence with version checks, soft deletion and API-shaped safe profile data.
+- Owner-scoped connection profile persistence with version checks, soft deletion and safe API-shaped profile data.
+- A fail-closed OS credential-vault adapter using the platform keyring; no plaintext or SQLite fallback is permitted. Profile credential replacement stores a vault reference rather than the secret in SQLite.
 - FTP and explicit-FTPS directory-listing adapters using system certificate validation.
 - SFTP directory-listing adapter using Paramiko and strict known-hosts verification (unknown SSH host keys are rejected; they are never auto-accepted).
 - Outbound destination screening and address pinning for protocol sockets; private destinations are rejected by default, with an explicit local-network policy flag available to the engine layer.
-- Remote path validation and FTP passive-mode handling that ignores the server-advertised PASV host and reuses the validated control-peer address.
+- Remote path validation, unified protocol dispatch and FTP passive-mode handling that ignores the server-advertised PASV host and reuses the validated control-peer address.
 
 **Important implementation boundary:** these are engine modules and tested primitives, not yet an end-to-end connected product. The PWA does not yet authenticate to the engine, create/manage profiles through API routes, store credentials in an OS credential vault, invoke protocol adapters from authenticated requests, or display remote listings. Local filesystem browsing, upload/download execution and the persistent transfer queue are also still outstanding. The health endpoint continues to report connection, remote-browsing and transfer capabilities as unavailable until those integrated paths are implemented.
 
