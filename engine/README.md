@@ -18,6 +18,7 @@ The engine binds to loopback only and serves the PWA shell plus `GET /api/health
 ## Implemented engine modules
 
 - SQLite migrations and owner-scoped connection profile persistence.
+- Argon2 password hashing, one-time setup-proof and database-backed session primitives (not yet exposed as HTTP routes).
 - FTP and explicit-FTPS directory-listing adapters.
 - SFTP directory-listing adapter with strict known-hosts verification.
 - DNS destination screening and pinned socket connections; private destinations are denied unless an explicit local-network policy is passed by the caller.
@@ -26,6 +27,6 @@ The engine binds to loopback only and serves the PWA shell plus `GET /api/health
 
 ## Not integrated yet
 
-This is not yet a usable transfer client. The engine does not yet expose authenticated connection/profile/credential/browse API routes, and the PWA does not yet authenticate or invoke the protocol adapters. First-owner setup, session/CSRF enforcement, OS credential-vault availability handling in the UI, and SSH host-key enrollment still need integration. Local filesystem roots, upload/download workers and the persistent transfer queue are also outstanding.
+This is not yet a usable transfer client. The engine does not yet expose authenticated connection/profile/credential/browse API routes, and the PWA does not yet authenticate or invoke the protocol adapters. Trusted first-run proof provisioning, HTTPS loopback, HTTP session-cookie and CSRF enforcement, OS credential-vault availability handling in the UI, and SSH host-key enrollment still need integration. Local filesystem roots, upload/download workers and the persistent transfer queue are also outstanding.
 
 The current health endpoint correctly reports connections, remote browsing and transfers as unavailable. Do not expose this developer build to a LAN or public network. The current local HTTP origin is not a trusted secure origin, so authentication must remain unavailable until the engine provisions trusted HTTPS loopback.
