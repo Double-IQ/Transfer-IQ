@@ -1,18 +1,26 @@
-"""TransferIQ application entry point — initial runnable engine shell.
+"""TransferIQ engine application and first authenticated API slice.
 
-This first application slice serves the PWA and a minimal health endpoint.
-Protocol adapters and authenticated file operations are deliberately not
-exposed until their implementation and tests are ready.
+Authentication is HTTPS-only. Setup proof is accepted only when provisioned
+out-of-band; no unauthenticated endpoint reveals or issues that capability.
 """
 from contextlib import asynccontextmanager
 from pathlib import Path
-from fastapi import FastAPI
+import secrets
+import uuid
+
+from fastapi import FastAPI, Request, Response
 from fastapi.responses import FileResponse, JSONResponse
 
 from .database import apply_migrations
+from . import auth, connections
 
 ROOT = Path(__file__).resolve().parents[2]
 WEB = ROOT
+API = "/api/v1"
+SESSION_COOKIE = "transferiq_session"
+CSRF_COOKIE = "transferiq_csrf"
+COOKIE_MAX_AGE = 43200
+
 
 @asynccontextmanager
 async def lifespan(_app):
@@ -23,9 +31,146 @@ async def lifespan(_app):
 app = FastAPI(title="TransferIQ Engine", docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
 
 
+def _meta():
+    return {"request_id": str(uuid.uuid4())}
+
+
+def _error(detail: str, status: int):
+    return JSONResponse({"error": {"message": detail}, "meta": _meta()}, status_code=status)
+
+
+def _secure_request(request: Request) -> bool:
+    return request.url.scheme == "https"
+
+
+def _set_auth_cookies(response: Response, token: str):
+    csrf = secrets.token_urlsafe(32)
+    response.set_cookie(SESSION_COOKIE, token, max_age=COOKIE_MAX_AGE, httponly=True,
+                        secure=True, samesite="strict", path="/")
+    response.set_cookie(CSRF_COOKIE, csrf, max_age=COOKIE_MAX_AGE, httponly=False,
+                        secure=True, samesite="strict", path="/")
+
+
+def _session(request: Request):
+    token = request.cookies.get(SESSION_COOKIE)
+    try:
+        return token, auth.authenticate_session(token)
+    except auth.SessionInvalid:
+        return None, None
+
+
+def _csrf_valid(request: Request) -> bool:
+    cookie = request.cookies.get(CSRF_COOKIE, "")
+    header = request.headers.get("x-csrf-token", "")
+    origin = request.headers.get("origin")
+    return bool(cookie and header and secrets.compare_digest(cookie, header)
+                and origin and origin == str(request.base_url).rstrip("/"))
+
+
 @app.get("/api/health")
 async def health():
-    return JSONResponse({"service": "TransferIQ Engine", "status": "ready", "persistence": "ready", "capabilities": {"connections": False, "remote_browsing": False, "transfers": False}})
+    return JSONResponse({"service": "TransferIQ Engine", "status": "ready", "persistence": "ready",
+                         "capabilities": {"connections": False, "remote_browsing": False, "transfers": False}})
+
+
+@app.post(API + "/auth/setup")
+async def setup(request: Request):
+    if not _secure_request(request):
+        return _error("HTTPS is required for account setup", 400)
+    try:
+        body = await request.json()
+        if not isinstance(body, dict) or set(body) - {"setup_proof", "password", "display_name"}:
+            return _error("Invalid setup request", 422)
+        token, result = auth.setup_owner(body.get("setup_proof"), body.get("password"),
+                                         body.get("display_name", "TransferIQ Owner"))
+    except auth.SetupUnavailable as exc:
+        return _error(str(exc), 409)
+    except auth.AuthenticationFailed:
+        return _error("Setup proof is invalid or expired", 401)
+    except (ValueError, TypeError) as exc:
+        return _error(str(exc), 422)
+    except Exception:
+        return _error("Unable to complete owner setup", 500)
+    response = JSONResponse(result, status_code=201)
+    _set_auth_cookies(response, token)
+    return response
+
+
+@app.post(API + "/auth/login")
+async def login(request: Request):
+    if not _secure_request(request):
+        return _error("HTTPS is required for authentication", 400)
+    try:
+        body = await request.json()
+        if not isinstance(body, dict) or set(body) != {"password"}:
+            return _error("Invalid login request", 422)
+        token, result = auth.login(body["password"])
+    except auth.AuthenticationFailed:
+        return _error("Invalid credentials", 401)
+    except (ValueError, TypeError):
+        return _error("Invalid login request", 422)
+    except Exception:
+        return _error("Unable to authenticate", 500)
+    response = JSONResponse(result)
+    _set_auth_cookies(response, token)
+    return response
+
+
+@app.get(API + "/auth/session")
+async def get_session(request: Request):
+    _, session = _session(request)
+    if session is None:
+        return _error("Authentication required", 401)
+    safe = {key: session[key] for key in (
+        "created_at", "idle_expires_at", "absolute_expires_at", "reauthentication_required"
+    )}
+    return JSONResponse({"data": {"session": safe}, "meta": _meta()})
+
+
+@app.post(API + "/auth/logout")
+async def logout(request: Request):
+    if not _secure_request(request):
+        return _error("HTTPS is required", 400)
+    token, session = _session(request)
+    if session is None:
+        return _error("Authentication required", 401)
+    if not _csrf_valid(request):
+        return _error("CSRF validation failed", 403)
+    auth.logout(token)
+    response = Response(status_code=204)
+    response.delete_cookie(SESSION_COOKIE, path="/", secure=True, httponly=True, samesite="strict")
+    response.delete_cookie(CSRF_COOKIE, path="/", secure=True, samesite="strict")
+    return response
+
+
+@app.get(API + "/connections")
+async def list_connections_route(request: Request):
+    _, session = _session(request)
+    if session is None:
+        return _error("Authentication required", 401)
+    rows = connections.list_connections(session["owner_id"])
+    return JSONResponse({"data": rows, "page": {"limit": 200, "next_cursor": None}, "meta": _meta()})
+
+
+@app.post(API + "/connections")
+async def create_connection_route(request: Request):
+    if not _secure_request(request):
+        return _error("HTTPS is required", 400)
+    _, session = _session(request)
+    if session is None:
+        return _error("Authentication required", 401)
+    if not _csrf_valid(request):
+        return _error("CSRF validation failed", 403)
+    try:
+        body = await request.json()
+        if not isinstance(body, dict):
+            raise ValueError("Invalid connection profile")
+        row = connections.create_connection(session["owner_id"], body)
+    except ValueError as exc:
+        return _error(str(exc), 422)
+    except Exception:
+        return _error("Unable to save connection profile", 500)
+    return JSONResponse({"data": row, "meta": _meta()}, status_code=201)
 
 
 @app.get("/")
