@@ -50,3 +50,16 @@ def test_remote_browse_refuses_plain_http():
     response = client.get("/api/v1/connections/not-a-profile/browse")
     assert response.status_code == 400
     assert response.json()["error"]["message"] == "HTTPS is required for remote browsing"
+
+
+def test_connection_test_requires_authenticated_https_session():
+    secure_client = TestClient(app, base_url="https://testserver")
+    response = secure_client.post("/api/v1/connections/not-a-profile/test", json={})
+    assert response.status_code == 401
+    assert response.json()["error"]["message"] == "Authentication required"
+
+
+def test_connection_test_refuses_plain_http():
+    response = client.post("/api/v1/connections/not-a-profile/test", json={})
+    assert response.status_code == 400
+    assert response.json()["error"]["message"] == "HTTPS is required for connection tests"
