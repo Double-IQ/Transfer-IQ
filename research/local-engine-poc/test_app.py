@@ -1,10 +1,16 @@
+import pytest
 from fastapi.testclient import TestClient
+from starlette.websockets import WebSocketDisconnect
 
 from app import app
 import app as local_engine
 
 
 ORIGIN = "http://127.0.0.1:8765"
+
+
+def client():
+    return TestClient(app, base_url=ORIGIN)
 
 
 def reset_state():
@@ -18,13 +24,13 @@ def setup_function():
 
 
 def test_health_is_available_without_pairing():
-    response = TestClient(app).get("/api/health")
+    response = client().get("/api/health")
     assert response.status_code == 200
     assert response.json()["status"] == "ready"
 
 
 def test_pairing_rejects_untrusted_origin():
-    response = TestClient(app).post(
+    response = client().post(
         "/api/pair",
         headers={"Origin": "https://attacker.example"},
         json={"pairing_code": "test-pairing-code"},
@@ -34,45 +40,42 @@ def test_pairing_rejects_untrusted_origin():
 
 
 def test_pairing_code_is_single_use():
-    client = TestClient(app)
+    test_client = client()
     headers = {"Origin": ORIGIN}
-    first = client.post("/api/pair", headers=headers, json={"pairing_code": "test-pairing-code"})
-    second = client.post("/api/pair", headers=headers, json={"pairing_code": "test-pairing-code"})
+    first = test_client.post("/api/pair", headers=headers, json={"pairing_code": "test-pairing-code"})
+    second = test_client.post("/api/pair", headers=headers, json={"pairing_code": "test-pairing-code"})
     assert first.status_code == 200
     assert second.status_code == 401
 
 
 def test_status_requires_valid_session():
-    client = TestClient(app)
-    assert client.get("/api/status").status_code == 401
+    test_client = client()
+    assert test_client.get("/api/status").status_code == 401
     token = local_engine.issue_session()
-    response = client.get("/api/status", headers={"Authorization": f"Bearer {token}"})
+    response = test_client.get("/api/status", headers={"Authorization": f"Bearer {token}"})
     assert response.status_code == 200
     assert response.json()["transfers"] == "not implemented"
 
 
-def test_expired_session_is_rejected_and_removed(monkeypatch):
+def test_expired_session_is_rejected_and_removed():
     token = local_engine.issue_session()
     local_engine.SESSIONS[token] = 1
-    response = TestClient(app).get(
+    response = client().get(
         "/api/status", headers={"Authorization": f"Bearer {token}"}
     )
     assert response.status_code == 401
     assert token not in local_engine.SESSIONS
 
 
-def test_websocket_requires_trusted_origin_and_valid_session():
-    client = TestClient(app)
-    with client.websocket_connect("/ws", headers={"Origin": ORIGIN}) as websocket:
-        websocket.send_json({"access_token": "not-a-session"})
-        try:
+def test_websocket_requires_valid_session_and_supports_ping():
+    test_client = client()
+    with pytest.raises(WebSocketDisconnect):
+        with test_client.websocket_connect("/ws", headers={"Origin": ORIGIN}) as websocket:
+            websocket.send_json({"access_token": "not-a-session"})
             websocket.receive_json()
-            assert False, "unauthenticated WebSocket must close"
-        except Exception:
-            pass
 
     token = local_engine.issue_session()
-    with client.websocket_connect("/ws", headers={"Origin": ORIGIN}) as websocket:
+    with test_client.websocket_connect("/ws", headers={"Origin": ORIGIN}) as websocket:
         websocket.send_json({"access_token": token})
         assert websocket.receive_json()["type"] == "authenticated"
         websocket.send_json({"type": "ping"})
