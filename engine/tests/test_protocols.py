@@ -51,3 +51,40 @@ def test_hostname_resolution_pins_a_validated_address(monkeypatch):
     result = resolve_target("ftp.example.test", 21)
     assert result.hostname == "ftp.example.test"
     assert result.address == "8.8.8.8"
+
+
+def test_dispatcher_selects_explicit_ftps_and_never_accepts_missing_password(monkeypatch):
+    import transferiq.protocols as protocols
+
+    calls = {}
+    def fake_ftp(host, port, username, password, path, **kwargs):
+        calls.update(protocol="ftps", password=password, **kwargs)
+        return [{"name": "docs", "type": "directory", "size": None, "modified_at": None}]
+    monkeypatch.setattr(protocols, "list_ftp_directory", fake_ftp)
+    profile = {"protocol": "ftps_explicit", "host": "files.example.test", "port": 21,
+               "username": "user", "options": {"connect_timeout_ms": 5000}}
+    result = protocols.list_remote_directory(profile, {"method": "password", "password": "secret"})
+    assert result[0]["name"] == "docs"
+    assert calls["protocol"] == "ftps"
+    assert calls["explicit_tls"] is True
+    assert calls["password"] == "secret"
+    with pytest.raises(ValueError, match="password credential"):
+        protocols.list_remote_directory(profile, {"method": "password"})
+
+
+def test_dispatcher_selects_sftp_private_key_without_exposing_secret(monkeypatch):
+    import transferiq.protocols as protocols
+
+    calls = {}
+    def fake_sftp(host, port, username, path, **kwargs):
+        calls.update(kwargs)
+        return []
+    monkeypatch.setattr(protocols, "list_sftp_directory", fake_sftp)
+    profile = {"protocol": "sftp", "host": "files.example.test", "port": 22,
+               "username": "user", "options": {}}
+    protocols.list_remote_directory(
+        profile, {"method": "private_key", "private_key_pem": "PRIVATE KEY"},
+        known_hosts="/safe/known_hosts",
+    )
+    assert calls["private_key_pem"] == "PRIVATE KEY"
+    assert calls["known_hosts"] == "/safe/known_hosts"
