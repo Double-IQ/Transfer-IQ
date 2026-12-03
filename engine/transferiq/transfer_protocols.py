@@ -125,3 +125,4 @@ def transfer_remote_file(profile: dict, credential: dict, local_file: BinaryIO,
             sftp.close()
     finally:
         client.close()
+        sock.close()
