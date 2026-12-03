@@ -39,7 +39,7 @@
       </article>
       <article class="pane">
         <div class="pane-head"><div><span class="pane-kicker">REMOTE</span><h2>Server files</h2></div><span class="pane-path" id="remotePath">Not connected</span></div>
-        <div class="file-toolbar"><button class="outline-button" id="refreshRemote" disabled>↻ Refresh</button><span class="protocol-pill">FTP · FTPS · SFTP</span></div>
+        <div class="file-toolbar"><button class="outline-button" id="refreshRemote" disabled>↻ Connect / Refresh</button><span class="protocol-pill">FTP · FTPS · SFTP</span></div>
         <div class="file-list" id="remoteFiles"><div class="empty-state"><span class="empty-icon">⌁</span><strong>No server connected</strong><p>Choose a saved site and connect to view its remote files.</p></div></div>
       </article>
     </section>
@@ -54,8 +54,8 @@
 <form method="dialog" id="siteForm">
 <div class="dialog-head"><div><div class="eyebrow">SITE MANAGER</div><h2 id="dialogTitle">New connection</h2></div><button class="icon-button" value="cancel" aria-label="Close">×</button></div>
 <label for="siteName">Site name</label><input id="siteName" required placeholder="My server">
-<div class="form-grid"><div><label for="protocol">Protocol</label><select id="protocol"><option>FTP</option><option>FTPS</option><option>SFTP</option></select></div><div><label for="host">Host</label><input id="host" required placeholder="example.com"></div><div><label for="port">Port</label><input id="port" type="number" min="1" max="65535" value="21" required></div><div><label for="username">Username</label><input id="username" autocomplete="username" placeholder="Username"></div><div class="full"><label for="password">Password</label><input id="password" type="password" autocomplete="new-password" placeholder="Password is not saved in this preview"></div></div>
-<p class="form-note">Profiles save to the authenticated engine. Passwords are sent only over HTTPS and stored in the operating-system credential vault when available. Remote browsing is not yet enabled.</p>
+<div class="form-grid"><div><label for="protocol">Protocol</label><select id="protocol"><option>FTP</option><option>FTPS</option><option>SFTP</option></select></div><div><label for="host">Host</label><input id="host" required placeholder="example.com"></div><div><label for="port">Port</label><input id="port" type="number" min="1" max="65535" value="21" required></div><div><label for="username">Username</label><input id="username" autocomplete="username" placeholder="Username"></div><div class="full"><label for="password">Password</label><input id="password" type="password" autocomplete="new-password" placeholder="Password is stored only in the secure OS vault"></div></div>
+<p class="form-note">Profiles save to the authenticated engine. Passwords are sent only over HTTPS and stored in the operating-system credential vault when available. Remote browsing requires a saved credential and secure engine session.</p>
 <div class="dialog-actions"><button class="outline-button" value="cancel">Cancel</button><button class="primary-button" id="saveSite" value="default">Save profile</button></div>
 </form>
 </dialog>
