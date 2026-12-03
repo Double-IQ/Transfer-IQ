@@ -14,7 +14,13 @@ from .database import apply_migrations
 ROOT = Path(__file__).resolve().parents[2]
 WEB = ROOT
 
-@asynccontextmanager\nasync def lifespan(_app):\n    apply_migrations()\n    yield\n\n\napp = FastAPI(title="TransferIQ Engine", docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
+@asynccontextmanager
+async def lifespan(_app):
+    apply_migrations()
+    yield
+
+
+app = FastAPI(title="TransferIQ Engine", docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
 
 
 @app.get("/api/health")
