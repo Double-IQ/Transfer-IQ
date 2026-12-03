@@ -2,7 +2,7 @@
 ## Master Project Plan, Research Programme & Development Roadmap
 
 **Version:** 3.0  
-**Status:** Planning and research  
+**Status:** MVP implementation in progress — first PWA and local engine application slice committed  
 **Product:** Cross-platform Progressive Web Application (PWA) with a separate transfer engine  
 **Design direction:** GaugeIQ-inspired  
 **Repository:** https://github.com/Double-IQ/Transfer-IQ
@@ -10,6 +10,15 @@
 > **This is the single source of truth for TransferIQ.** Project scope, research findings, architecture decisions, build tasks, test results, progress and release planning are maintained in this document. Do not create separate roadmap or planning documents.
 
 ---
+
+
+## Immediate MVP implementation status — 2026-12-03
+
+The project has moved from research-only work into the first runnable application slice. The repository now contains a root-level TransferIQ PWA shell (`index.html`, `styles.css`, `app.js`, manifest and service worker) and a Python/FastAPI engine entry point under `engine/transferiq/app.py`. The engine serves the PWA on loopback and exposes a health endpoint. The interface includes workspace navigation, a dual-pane file view, connection profile form, queue area and engine status.
+
+**Verified scope boundary:** the current UI is an early shell. Connection profiles are held only in the browser session and are not sent to the engine. FTP/FTPS/SFTP connections, remote directory listing, local filesystem browsing through the engine, uploads, downloads and persistent queue execution are not implemented yet. The engine health response explicitly reports these capabilities as unavailable. No production-ready app or usable transfer client is being claimed.
+
+Automated tests cover PWA delivery, public asset serving, health capability reporting and rejection of repository-source paths. GitHub Actions workflow: `.github/workflows/application-shell.yml`. The first implementation priority is now the end-to-end connection and remote-browsing vertical slice, followed by real upload/download jobs; research expansion is paused unless required to unblock implementation.
 
 # 1. Product vision and scope
 
