@@ -1,0 +1,32 @@
+name: Local engine transport PoC
+
+on:
+  push:
+    paths:
+      - 'research/local-engine-poc/**'
+      - '.github/workflows/local-engine-poc.yml'
+  pull_request:
+    paths:
+      - 'research/local-engine-poc/**'
+      - '.github/workflows/local-engine-poc.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  local-transport:
+    name: Local API, pairing and WebSocket tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install PoC dependencies
+        run: python -m pip install --disable-pip-version-check -r research/local-engine-poc/requirements.txt
+      - name: Compile prototype
+        run: python -m py_compile research/local-engine-poc/app.py
+      - name: Run local transport tests
+        working-directory: research/local-engine-poc
+        run: python -m pytest -q
