@@ -52,7 +52,9 @@ def test_modified_applied_migration_is_rejected(tmp_path, monkeypatch):
         apply_migrations(path)
     monkeypatch.setattr(database, "MIGRATIONS", original)
 
-\n\ndef test_engine_startup_initializes_private_database(tmp_path, monkeypatch):
+
+
+def test_engine_startup_initializes_private_database(tmp_path, monkeypatch):
     monkeypatch.setenv("TRANSFERIQ_DATA_DIR", str(tmp_path / "private-data"))
     from fastapi.testclient import TestClient
     from transferiq.app import app
