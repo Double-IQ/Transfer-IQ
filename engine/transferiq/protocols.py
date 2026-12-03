@@ -179,3 +179,39 @@ def list_sftp_directory(
             sftp.close()
     finally:
         client.close()
+
+
+def list_remote_directory(
+    profile: dict[str, Any], credential: dict[str, str], path: str = "/",
+    *, known_hosts: str | None = None, allow_private: bool = False,
+) -> list[dict[str, Any]]:
+    """Dispatch one directory listing without persisting or logging credentials."""
+    protocol = profile.get("protocol")
+    host, port, username = profile.get("host"), profile.get("port"), profile.get("username")
+    timeout_ms = profile.get("options", {}).get("connect_timeout_ms", 15000)
+    if not isinstance(timeout_ms, int) or not 1000 <= timeout_ms <= 120000:
+        raise ValueError("Invalid connection timeout")
+    timeout = timeout_ms / 1000
+    if protocol in {"ftp", "ftps_explicit"}:
+        if credential.get("method") != "password" or not credential.get("password"):
+            raise ValueError("FTP connections require a password credential")
+        return list_ftp_directory(
+            host, port, username, credential["password"], path,
+            explicit_tls=protocol == "ftps_explicit", timeout=timeout,
+            allow_private=allow_private,
+        )
+    if protocol == "sftp":
+        if credential.get("method") == "password":
+            return list_sftp_directory(
+                host, port, username, path, password=credential.get("password"),
+                known_hosts=known_hosts, timeout=timeout, allow_private=allow_private,
+            )
+        if credential.get("method") == "private_key":
+            return list_sftp_directory(
+                host, port, username, path,
+                private_key_pem=credential.get("private_key_pem"),
+                passphrase=credential.get("passphrase"), known_hosts=known_hosts,
+                timeout=timeout, allow_private=allow_private,
+            )
+        raise ValueError("SFTP requires a password or private-key credential")
+    raise ValueError("Unsupported connection protocol")
