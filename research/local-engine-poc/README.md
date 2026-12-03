@@ -57,3 +57,8 @@ These tests exercise the ASGI application in-process. They do not prove browser 
 - This is not a substitute for security review or browser testing.
 
 Never expose this prototype on a LAN or public interface.
+
+
+### Latest CI result
+
+GitHub Actions run #3 (`47059585566`) passed on Python 3.12: compilation succeeded and all six automated tests passed. The run reports one upstream Starlette deprecation warning about the current httpx-backed TestClient; it does not fail the suite. This remains in-process ASGI validation, not real-browser validation.
