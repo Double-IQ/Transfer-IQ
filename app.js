@@ -91,7 +91,7 @@
       }
       dialog.close();await loadProfiles();
       $("pageTitle").textContent="Site Manager";
-      $("pageSubtitle").textContent="Saved profiles are stored in the engine. Select one and use Connect / Refresh to browse remote files; transfer jobs are next.";
+      $("pageSubtitle").textContent="Saved profiles are stored in the engine. Select one and use Connect / Refresh to browse remote files; durable transfer jobs can now be queued; execution is being completed.";
       $("password").value="";
     }catch(e){alert("Could not save connection: "+e.message);}
   });
