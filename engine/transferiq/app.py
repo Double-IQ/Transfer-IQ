@@ -11,7 +11,7 @@ import uuid
 from fastapi import FastAPI, Request, Response
 from fastapi.responses import FileResponse, JSONResponse
 
-from .database import apply_migrations
+from .database import apply_migrations, connect
 from . import auth, connections
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -124,7 +124,21 @@ async def get_session(request: Request):
     safe = {key: session[key] for key in (
         "created_at", "idle_expires_at", "absolute_expires_at", "reauthentication_required"
     )}
-    return JSONResponse({"data": {"session": safe}, "meta": _meta()})
+    db = connect()
+    try:
+        owner = db.execute("SELECT version FROM owners WHERE owner_id=?", (session["owner_id"],)).fetchone()
+        setting = db.execute(
+            "SELECT value_json FROM owner_settings WHERE owner_id=? AND setting_key='display_name'",
+            (session["owner_id"],),
+        ).fetchone()
+    finally:
+        db.close()
+    import json
+    owner_summary = {
+        "display_name": json.loads(setting["value_json"]) if setting else "TransferIQ Owner",
+        "version": owner["version"],
+    }
+    return JSONResponse({"data": {"owner": owner_summary, "session": safe}, "meta": _meta()})
 
 
 @app.post(API + "/auth/logout")
