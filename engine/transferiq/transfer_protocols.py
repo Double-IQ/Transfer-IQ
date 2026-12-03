@@ -82,9 +82,8 @@ def transfer_remote_file(profile: dict, credential: dict, local_file: BinaryIO,
     else:
         client.load_system_host_keys()
     client.set_missing_host_key_policy(paramiko.RejectPolicy())
-    sock = protocols._open_pinned_socket(target, timeout)
     kwargs = {"hostname": target.hostname, "port": target.port, "username": username,
-              "sock": sock, "timeout": timeout, "banner_timeout": timeout,
+              "timeout": timeout, "banner_timeout": timeout,
               "auth_timeout": timeout, "allow_agent": False, "look_for_keys": False}
     if credential.get("method") == "password" and credential.get("password"):
         kwargs["password"] = credential["password"]
@@ -105,6 +104,8 @@ def transfer_remote_file(profile: dict, credential: dict, local_file: BinaryIO,
             raise ValueError("Unsupported or invalid SFTP private key") from (errors[-1] if errors else None)
     else:
         raise ValueError("SFTP requires a password or private-key credential")
+    sock = protocols._open_pinned_socket(target, timeout)
+    kwargs["sock"] = sock
     transferred = 0
     def report(done, _total):
         nonlocal transferred
