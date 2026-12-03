@@ -63,3 +63,16 @@ def test_connection_test_refuses_plain_http():
     response = client.post("/api/v1/connections/not-a-profile/test", json={})
     assert response.status_code == 400
     assert response.json()["error"]["message"] == "HTTPS is required for connection tests"
+
+
+def test_transfer_queue_requires_authenticated_session():
+    secure_client = TestClient(app, base_url="https://testserver")
+    response = secure_client.get("/api/v1/transfers")
+    assert response.status_code == 401
+    assert response.json()["error"]["message"] == "Authentication required"
+
+
+def test_transfer_creation_requires_https():
+    response = client.post("/api/v1/transfers", json={})
+    assert response.status_code == 400
+    assert response.json()["error"]["message"] == "HTTPS is required for transfer creation"
