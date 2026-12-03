@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import ipaddress
 import json
+from datetime import datetime, timezone
 import time
 import uuid
 from typing import Any
@@ -69,18 +70,20 @@ def _validate(data: dict[str, Any], *, partial: bool = False) -> dict[str, Any]:
 
 def _public(row) -> dict[str, Any]:
     settings = json.loads(row["settings_json"])
+    trust = {"trusted_fingerprints": []}
+    if row["protocol"] == "sftp":
+        trust["host_key_policy"] = "known_hosts"
+    trust["certificate_validation"] = "system_trust_required" if row["protocol"] == "ftps_explicit" else "not_applicable"
+    def iso_timestamp(value: int) -> str:
+        return datetime.fromtimestamp(value, timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
     return {
         "id": row["connection_id"], "name": row["name"], "protocol": row["protocol"],
         "host": row["host"], "port": row["port"], "username": row["username"],
         "authentication_method": row["authentication_method"],
         "secret_configured": bool(row["credential_ref"]),
-        "trust": {
-            "host_key_policy": "known_hosts" if row["protocol"] == "sftp" else None,
-            "trusted_fingerprints": [],
-            "certificate_validation": "system_trust_required" if row["protocol"] == "ftps_explicit" else "not_applicable",
-        },
-        "options": settings,
-        "created_at": row["created_at"], "updated_at": row["updated_at"], "version": row["version"],
+        "trust": trust, "options": settings,
+        "created_at": iso_timestamp(row["created_at"]),
+        "updated_at": iso_timestamp(row["updated_at"]), "version": row["version"],
     }
 
 
@@ -89,9 +92,6 @@ def create_connection(owner_id: str, payload: dict[str, Any], *, path=None) -> d
     now = int(time.time())
     connection_id = str(uuid.uuid4())
     settings = dict(data.get("options", {}))
-    trust = data.get("trust", {})
-    if trust:
-        settings["trust"] = trust
     db = connect(path)
     try:
         db.execute(
@@ -183,7 +183,7 @@ def delete_connection(owner_id: str, connection_id: str, expected_version: int, 
     try:
         now = int(time.time())
         cursor = db.execute(
-            """UPDATE connection_profiles SET deleted_at=?, updated_at=?, version=version+1
+            """UPDATE connection_profiles SET deleted_at=?, updated_at=MAX(updated_at,?), version=version+1
             WHERE owner_id=? AND connection_id=? AND version=? AND deleted_at IS NULL""",
             (now, now, owner_id, connection_id, expected_version),
         )
