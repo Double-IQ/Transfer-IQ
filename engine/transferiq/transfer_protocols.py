@@ -105,16 +105,21 @@ def transfer_remote_file(profile: dict, credential: dict, local_file: BinaryIO,
             raise ValueError("Unsupported or invalid SFTP private key") from (errors[-1] if errors else None)
     else:
         raise ValueError("SFTP requires a password or private-key credential")
+    transferred = 0
+    def report(done, _total):
+        nonlocal transferred
+        transferred = done
+        callback(done)
     try:
         client.connect(**kwargs)
         sftp = client.open_sftp()
         try:
             if direction == "upload":
                 local_file.seek(0)
-                sftp.putfo(local_file, remote_path, callback=lambda done, _total: callback(done), confirm=True)
+                sftp.putfo(local_file, remote_path, callback=report, confirm=True)
             else:
-                sftp.getfo(remote_path, local_file, callback=lambda done, _total: callback(done))
-            return callback.__dict__.get("bytes", 0) if hasattr(callback, "__dict__") else 0
+                sftp.getfo(remote_path, local_file, callback=report)
+            return transferred
         finally:
             sftp.close()
     finally:
