@@ -7,13 +7,11 @@ exposed until their implementation and tests are ready.
 from pathlib import Path
 from fastapi import FastAPI
 from fastapi.responses import FileResponse, JSONResponse
-from fastapi.staticfiles import StaticFiles
 
 ROOT = Path(__file__).resolve().parents[2]
 WEB = ROOT
 
 app = FastAPI(title="TransferIQ Engine", docs_url=None, redoc_url=None, openapi_url=None)
-app.mount("/assets", StaticFiles(directory=WEB), name="assets")
 
 
 @app.get("/api/health")
