@@ -21,7 +21,7 @@ log = logging.getLogger("transferiq.worker")
 
 
 def run_once(worker_id: str, *, path=None, allow_private: bool = False) -> dict | None:
-    """Reconcile expired leases, then execute at most one supported download."""
+    """Reconcile expired leases, then execute at most one supported transfer."""
     revoked = revoke_expired_leases(path=path)
     claim = claim_next_job(worker_id, direction="download", path=path)
     execute = executor.execute_download
@@ -57,7 +57,7 @@ def run_forever(worker_id: str, *, stop_event: threading.Event | None = None,
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="TransferIQ upload/download queue worker")
-    parser.add_argument("--worker-id", default=f"download-worker-{os.getpid()}")
+    parser.add_argument("--worker-id", default=f"transfer-worker-{os.getpid()}")
     parser.add_argument("--poll-interval", type=float, default=2.0)
     args = parser.parse_args()
     apply_migrations()
