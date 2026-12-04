@@ -1,6 +1,6 @@
 # Local file access and platform permission boundaries
 
-**Status:** Architecture recommendation — platform research documented; adapters, installers and device validation outstanding.
+**Status:** Architecture recommendation implemented in part — private root bindings, revocation, POSIX no-follow browsing/opening and same-directory staging are implemented and tested. Native folder selection/pairing, Windows/macOS adapters, installers and device validation remain outstanding.
 
 ## Executive recommendation
 
