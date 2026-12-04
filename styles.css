@@ -2,3 +2,5 @@
 .file-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 15px;border-bottom:1px solid #163247;font-size:11px}.file-row span:first-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.file-size{color:#7f9bae;white-space:nowrap;font-variant-numeric:tabular-nums}
 
 .remote-entry-name{border:0;background:transparent;color:inherit;font:inherit;text-align:left;padding:0;cursor:pointer}.remote-entry-name:not(:disabled):hover{color:var(--accent,#48c78e);text-decoration:underline}.remote-entry-name:disabled{cursor:default;opacity:1}
+
+.staging-note{display:inline-block;margin-top:5px;color:#d7ad70;font-size:10px;line-height:1.4;overflow-wrap:anywhere;max-width:420px}
