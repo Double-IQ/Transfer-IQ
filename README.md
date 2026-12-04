@@ -37,14 +37,14 @@ The latest verified GitHub Actions run completed successfully: **79 tests passed
 
 **Important implementation boundaries — not yet a finished transfer product:**
 - FTP/FTPS uploads are now streamed to unique hidden remote staging files, but promotion is deliberately blocked. Standard FTP RNFR/RNTO does not guarantee safe no-replace semantics across servers; the engine retains the staging file and marks the job for attention rather than risking replacement of an existing destination. A verified server-specific promotion adapter is still required.
-- The worker loop is implemented as a separately launched process with singleton lease protection and health reporting, but installation, startup-on-boot, API-managed supervision and graceful deployment upgrades remain outstanding.
+- The API now supervises an embedded queue worker by default, with a renewable singleton lease, health reporting and graceful shutdown between jobs. A standalone worker remains supported. Host service installation, startup-on-boot, restart supervision and graceful deployment upgrades remain outstanding.
 - Checksum verification, robust pause/resume/cancel/retry, complete restart reconciliation and safe, user-directed staging cleanup are not yet implemented. Staging locators are currently read-only inspection metadata.
 - The trusted native OS folder-picker and first-run local pairing flow are not integrated. Root registration currently exists as an internal trusted provisioning helper; the API does not accept arbitrary absolute paths from the browser.
 - The secure local filesystem adapter currently targets POSIX directory-descriptor semantics. Windows and macOS-specific adapters and real-device validation remain outstanding.
 - Protected engine APIs require HTTPS. Local HTTPS certificate provisioning/trust and the polished first-run setup flow remain unresolved, so the app should not yet be treated as ready for normal end-user operation.
 - Automated tests use controlled/fake protocol peers. Real FTP, FTPS and SFTP server interoperability, cross-platform end-to-end validation and release packaging remain outstanding.
 
-Next implementation priorities are FTP/FTPS server-specific safe promotion, user-directed staging inspection/cleanup, API-managed worker supervision and startup, trusted local folder selection/pairing, cross-platform filesystem adapters, HTTPS provisioning, and real-server end-to-end validation. Keep transfer capability reporting disabled until those paths are genuinely operational.
+Next implementation priorities are FTP/FTPS server-specific safe promotion, user-directed staging inspection/cleanup, host-level worker installation/startup, trusted local folder selection/pairing, cross-platform filesystem adapters, HTTPS provisioning, and real-server end-to-end validation. Keep transfer capability reporting disabled until those paths are genuinely operational.
 
 # 1. Product vision and scope
 
