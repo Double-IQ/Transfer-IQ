@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import secrets
 import stat
 import time
@@ -354,7 +355,7 @@ def finalise_staging_file(owner_id: str, root_id: str, destination_path: str,
     """Atomically promote a verified same-directory staging file."""
     if conflict_policy not in {"ask", "skip", "overwrite", "rename"}:
         raise ValueError("Invalid conflict policy")
-    if not isinstance(staging_name, str) or not staging_name.startswith(".transferiq-") or not staging_name.endswith(".part") or "/" in staging_name or "\\" in staging_name:
+    if not isinstance(staging_name, str) or not re.fullmatch(r"\.transferiq-[0-9a-f]{32}\.part", staging_name):
         raise ValueError("Invalid staging file reference")
     parts = _segments(destination_path)
     record = _root_record(owner_id, root_id, "rename", path)
@@ -363,7 +364,7 @@ def finalise_staging_file(owner_id: str, root_id: str, destination_path: str,
     try:
         parent_fd, destination_name = _open_parent(root_fd, parts)
         stage_fd = os.open(
-            staging_name, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC,
+            staging_name, os.O_WRONLY | os.O_NOFOLLOW | os.O_CLOEXEC,
             dir_fd=parent_fd,
         )
         try:
