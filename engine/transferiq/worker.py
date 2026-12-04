@@ -131,8 +131,9 @@ def heartbeat(lease_id: str, lease_token: str, *, lease_seconds: int = 60,
         job = db.execute(
             "SELECT state,current_attempt_id FROM transfer_jobs WHERE job_id=?", (row["job_id"],)
         ).fetchone()
-        if job is None or job["current_attempt_id"] != row["attempt_id"]:
-            raise LeaseError("Worker lease has been superseded")
+        if (job is None or job["current_attempt_id"] != row["attempt_id"]
+                or job["state"] not in {"VALIDATING", "CONNECTING", "TRANSFERRING", "VERIFYING", "FINALISING"}):
+            raise LeaseError("Worker lease has been superseded or stopped")
         expiry = current + lease_seconds
         db.execute(
             "UPDATE worker_leases SET expires_at=?,last_heartbeat_at=? WHERE lease_id=?",
