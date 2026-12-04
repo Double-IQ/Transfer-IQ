@@ -63,7 +63,10 @@ def _public_staging(row):
         parent = str(PurePosixPath(destination).parent)
         if str(PurePosixPath(staging_path).parent) != parent:
             return None
-        if not __import__("re").fullmatch(r"\\.transferiq-[0-9a-f]{32}\\.part", PurePosixPath(staging_path).name):
+        staging_name = PurePosixPath(staging_path).name
+        if (len(staging_name) != 49 or not staging_name.startswith(".transferiq-")
+                or not staging_name.endswith(".part")
+                or any(char not in "0123456789abcdef" for char in staging_name[12:-5])):
             return None
         return {"kind": "remote", "connection_id": connection_id,
                 "path": staging_path, "destination_path": destination,
@@ -72,7 +75,9 @@ def _public_staging(row):
     staging_name = identity.get("staging_name")
     if (not root_id or identity.get("root_id") != root_id
             or not isinstance(staging_name, str)
-            or not __import__("re").fullmatch(r"\\.transferiq-[0-9a-f]{32}\\.part", staging_name)):
+            or len(staging_name) != 49 or not staging_name.startswith(".transferiq-")
+            or not staging_name.endswith(".part")
+            or any(char not in "0123456789abcdef" for char in staging_name[12:-5])):
         return None
     return {"kind": "local", "root_id": root_id, "path": staging_name,
             "destination_path": destination, "inspection_required": True}
