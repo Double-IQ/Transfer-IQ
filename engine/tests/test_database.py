@@ -8,7 +8,7 @@ from transferiq.database import apply_migrations, connect
 
 def test_initial_schema_migration_is_applied_once(tmp_path):
     path = tmp_path / "transferiq.sqlite3"
-    assert apply_migrations(path) == [1, 2]
+    assert apply_migrations(path) == [1, 2, 3]
     assert apply_migrations(path) == []
     db = connect(path)
     try:
