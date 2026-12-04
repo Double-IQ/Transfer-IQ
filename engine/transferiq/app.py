@@ -373,7 +373,7 @@ async def browse_remote_route(connection_id: str, request: Request, path: str = 
 
 
 
-@app.get(API + "/local-roots")
+@app.get(API + "/files/roots")
 async def list_local_roots_route(request: Request):
     if not _secure_request(request):
         return _error("HTTPS is required for local filesystem access", 400)
@@ -387,8 +387,8 @@ async def list_local_roots_route(request: Request):
     return JSONResponse({"data": rows, "meta": _meta()})
 
 
-@app.get(API + "/local-roots/{root_id}/browse")
-async def browse_local_root_route(root_id: str, request: Request, relative_path: str = "."):
+@app.get(API + "/files/local/{root_id}")
+async def browse_local_root_route(root_id: str, request: Request, path: str = "."):
     if not _secure_request(request):
         return _error("HTTPS is required for local filesystem access", 400)
     _, session = _session(request)
@@ -396,7 +396,7 @@ async def browse_local_root_route(root_id: str, request: Request, relative_path:
         return _error("Authentication required", 401)
     try:
         entries = filesystem.list_local_directory(
-            session["owner_id"], root_id, relative_path
+            session["owner_id"], root_id, path
         )
     except filesystem.RootNotFound:
         return _error("Local root not found or has been revoked", 404)
@@ -408,7 +408,7 @@ async def browse_local_root_route(root_id: str, request: Request, relative_path:
         return _error(str(exc), 422)
     except Exception:
         return _error("Unable to browse the approved local directory", 500)
-    return JSONResponse({"data": {"root_id": root_id, "path": relative_path, "entries": entries},
+    return JSONResponse({"data": {"root_id": root_id, "path": path, "entries": entries},
                          "meta": _meta()})
 
 
