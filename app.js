@@ -53,8 +53,10 @@
     try{const result=await api("/connections");sites.splice(0,sites.length,...result.data);renderProfiles();}
     catch(e){$("pageSubtitle").textContent="Could not load saved sites: "+e.message;}
   }
+  let queueRefreshInFlight=false;
   async function refreshQueue(){
-    if(!authenticated)return;
+    if(!authenticated||queueRefreshInFlight)return;
+    queueRefreshInFlight=true;
     try{
       const result=await api("/transfers?limit=100");
       const rows=$("queueRows");rows.replaceChildren();
@@ -71,6 +73,7 @@
         tr.append(file,direction,state,progress);rows.append(tr);
       });
     }catch(e){$("queueEmpty").hidden=false;$("queueEmpty").textContent="Could not load transfer queue: "+e.message;}
+    finally{queueRefreshInFlight=false;}
   }
   function openSiteDialog(){ $("siteForm").reset();$("dialogTitle").textContent="New connection";$("port").value=$("protocol").value==="SFTP"?"22":"21";dialog.showModal();}
   $("newSite").addEventListener("click",openSiteDialog);
@@ -118,5 +121,6 @@
   $("chooseFiles").addEventListener("click",()=>{});
   $("settingsButton").addEventListener("click",()=>alert("Engine settings will be available as the authenticated engine workflow is completed."));
   checkEngine();
+  window.setInterval(()=>{if(authenticated)refreshQueue();},5000);
   if("serviceWorker" in navigator)window.addEventListener("load",()=>navigator.serviceWorker.register("/sw.js").catch(()=>{}));
 })();
