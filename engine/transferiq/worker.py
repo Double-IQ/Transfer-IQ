@@ -24,8 +24,8 @@ def _worker_id(value: str) -> str:
     return value
 
 
-def claim_next_job(worker_id: str, *, lease_seconds: int = 60, path=None,
-                   now: int | None = None) -> dict | None:
+def claim_next_job(worker_id: str, *, lease_seconds: int = 60, direction: str | None = None,
+                   path=None, now: int | None = None) -> dict | None:
     """Atomically claim the oldest queued/retryable job and create its attempt.
 
     The plaintext lease token is returned once to the worker. Only its SHA-256
@@ -34,6 +34,8 @@ def claim_next_job(worker_id: str, *, lease_seconds: int = 60, path=None,
     worker_id = _worker_id(worker_id)
     if not isinstance(lease_seconds, int) or isinstance(lease_seconds, bool) or not 15 <= lease_seconds <= 300:
         raise ValueError("Lease duration must be between 15 and 300 seconds")
+    if direction not in {None, "upload", "download"}:
+        raise ValueError("Worker direction must be upload or download")
     current = int(time.time()) if now is None else now
     db = connect(path)
     try:
@@ -41,11 +43,13 @@ def claim_next_job(worker_id: str, *, lease_seconds: int = 60, path=None,
         row = db.execute(
             """SELECT j.* FROM transfer_jobs j
                WHERE j.deleted_at IS NULL AND j.state IN ('QUEUED','RETRY_WAIT')
+                 AND (? IS NULL OR j.direction=?)
                  AND NOT EXISTS (
                    SELECT 1 FROM worker_leases l
                    WHERE l.job_id=j.job_id AND l.released_at IS NULL AND l.revoked_at IS NULL
                  )
-               ORDER BY j.created_at, j.job_id LIMIT 1"""
+               ORDER BY j.created_at, j.job_id LIMIT 1""",
+            (direction, direction),
         ).fetchone()
         if row is None:
             db.commit()
