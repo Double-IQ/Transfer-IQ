@@ -162,12 +162,11 @@ def execute_download(claim: dict, *, path=None, allow_private: bool = False) -> 
     """
     if claim.get("direction") != "download" or claim.get("source_kind") != "remote" or claim.get("destination_kind") != "local":
         raise ValueError("This executor currently supports downloads only")
-    if claim.get("verification_mode", "size") == "checksum":
-        raise ExecutionError("Checksum verification is not yet supported by the remote protocol adapters")
-
     staging_name = None
     stream = None
     try:
+        if claim.get("verification_mode", "size") == "checksum":
+            raise ExecutionError("Checksum verification is not yet supported by the remote protocol adapters")
         heartbeat(claim["lease_id"], claim["lease_token"], path=path)
         db = connect(path)
         try:
