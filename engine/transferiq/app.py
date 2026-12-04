@@ -408,7 +408,7 @@ async def browse_local_root_route(root_id: str, request: Request, path: str = ".
         return _error(str(exc), 422)
     except Exception:
         return _error("Unable to browse the approved local directory", 500)
-    return JSONResponse({"data": {"root_id": root_id, "path": path, "entries": entries},
+    return JSONResponse({"data": {"path": path, "entries": entries},
                          "meta": _meta()})
 
 
