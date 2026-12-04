@@ -1,0 +1,252 @@
+"""Engine-owned, owner-scoped local filesystem roots.
+
+The browser receives opaque root IDs only. Absolute paths remain in the private
+engine database and every access is anchored by directory descriptors with
+no-follow traversal (POSIX platforms only for this first adapter).
+"""
+from __future__ import annotations
+
+import json
+import os
+import secrets
+import stat
+import time
+import uuid
+from pathlib import Path, PurePosixPath
+
+from .database import connect
+
+
+class FilesystemAccessError(RuntimeError):
+    pass
+
+
+class RootNotFound(FilesystemAccessError):
+    pass
+
+
+class FilesystemPlatformUnsupported(FilesystemAccessError):
+    pass
+
+
+def _require_posix() -> None:
+    if os.name != "posix" or not hasattr(os, "O_NOFOLLOW") or not hasattr(os, "O_DIRECTORY"):
+        raise FilesystemPlatformUnsupported(
+            "Secure local-root access is not yet supported by this engine platform"
+        )
+
+
+def _segments(relative_path: str) -> list[str]:
+    if (not isinstance(relative_path, str) or not relative_path or len(relative_path) > 4096
+            or "\x00" in relative_path or "\\" in relative_path or relative_path.startswith("/")):
+        raise ValueError("Local path must be a non-empty relative path")
+    parts = relative_path.split("/")
+    if any(part in {"", ".", ".."} for part in parts):
+        raise ValueError("Local path contains an unsafe component")
+    return parts
+
+
+def _open_absolute_directory(path: str) -> int:
+    """Open every path component without following symlinks."""
+    _require_posix()
+    if not os.path.isabs(path):
+        raise ValueError("Registered root path must be absolute")
+    fd = os.open("/", os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+    try:
+        for component in [p for p in path.split("/") if p]:
+            next_fd = os.open(
+                component,
+                os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC,
+                dir_fd=fd,
+            )
+            os.close(fd)
+            fd = next_fd
+        return fd
+    except Exception:
+        os.close(fd)
+        raise
+
+
+def register_root(owner_id: str, display_name: str, selected_path: str | os.PathLike,
+                  permissions: dict, *, path=None) -> dict:
+    """Bind a path selected by a trusted local provisioning flow to an opaque ID.
+
+    Do not expose selected_path as a public API parameter. The caller must be a
+    trusted local setup/provisioning component, not an untrusted browser request.
+    """
+    _require_posix()
+    if not isinstance(owner_id, str) or not owner_id:
+        raise ValueError("Invalid owner")
+    if not isinstance(display_name, str) or not display_name.strip() or len(display_name.strip()) > 120:
+        raise ValueError("Invalid root display name")
+    if not isinstance(permissions, dict) or not permissions or set(permissions) - {
+        "list", "read", "write", "create", "rename", "delete"
+    } or any(type(v) is not bool for v in permissions.values()):
+        raise ValueError("Invalid root permissions")
+    if not any(permissions.values()):
+        raise ValueError("At least one root permission must be granted")
+    candidate = Path(selected_path).expanduser()
+    if not candidate.is_absolute():
+        raise ValueError("Selected root must be an absolute path")
+    canonical = str(candidate.resolve(strict=True))
+    fd = _open_absolute_directory(canonical)
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISDIR(info.st_mode):
+            raise ValueError("Selected root is not a directory")
+    finally:
+        os.close(fd)
+
+    root_id = str(uuid.uuid4())
+    root_ref = secrets.token_urlsafe(32)
+    now = int(time.time())
+    db = connect(path)
+    try:
+        db.execute("BEGIN IMMEDIATE")
+        if db.execute("SELECT 1 FROM owners WHERE owner_id=?", (owner_id,)).fetchone() is None:
+            raise ValueError("Owner not found")
+        db.execute(
+            """INSERT INTO filesystem_roots
+               (root_id,owner_id,display_name,engine_path_ref,permissions_json,created_at,updated_at)
+               VALUES(?,?,?,?,?,?,?)""",
+            (root_id, owner_id, display_name.strip(), root_ref,
+             json.dumps(permissions, separators=(",", ":"), sort_keys=True), now, now),
+        )
+        db.execute(
+            """INSERT INTO filesystem_root_bindings
+               (root_id,owner_id,canonical_path,device_id,inode_id,created_at)
+               VALUES(?,?,?,?,?,?)""",
+            (root_id, owner_id, canonical, info.st_dev, info.st_ino, now),
+        )
+        db.commit()
+    except Exception:
+        if db.in_transaction:
+            db.rollback()
+        raise
+    finally:
+        db.close()
+    return {"root_id": root_id, "display_name": display_name.strip(),
+            "permissions": dict(permissions), "created_at": now}
+
+
+def _root_record(owner_id: str, root_id: str, required_permission: str, db_path=None):
+    db = connect(db_path)
+    try:
+        row = db.execute(
+            """SELECT r.root_id,r.permissions_json,b.canonical_path,b.device_id,b.inode_id
+               FROM filesystem_roots r JOIN filesystem_root_bindings b
+                 ON b.root_id=r.root_id AND b.owner_id=r.owner_id
+               WHERE r.owner_id=? AND r.root_id=? AND r.disabled_at IS NULL
+                 AND b.disabled_at IS NULL""",
+            (owner_id, root_id),
+        ).fetchone()
+        if row is None:
+            raise RootNotFound("Local root is unavailable")
+        permissions = json.loads(row["permissions_json"])
+        if permissions.get(required_permission) is not True:
+            raise FilesystemAccessError("Local root does not grant this operation")
+        return dict(row)
+    finally:
+        db.close()
+
+
+def _open_registered_root(record: dict) -> int:
+    try:
+        fd = _open_absolute_directory(record["canonical_path"])
+    except (OSError, ValueError) as exc:
+        raise RootNotFound("Local root is unavailable or its path changed") from exc
+    info = os.fstat(fd)
+    if info.st_dev != record["device_id"] or info.st_ino != record["inode_id"]:
+        os.close(fd)
+        raise RootNotFound("Local root was replaced; re-register it before use")
+    return fd
+
+
+def _open_parent(root_fd: int, parts: list[str]) -> tuple[int, str]:
+    current = os.dup(root_fd)
+    try:
+        for component in parts[:-1]:
+            nxt = os.open(
+                component,
+                os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC,
+                dir_fd=current,
+            )
+            os.close(current)
+            current = nxt
+        return current, parts[-1]
+    except Exception:
+        os.close(current)
+        raise
+
+
+def open_local_file(owner_id: str, root_id: str, relative_path: str, *,
+                    access: str = "read", path=None):
+    """Open a file beneath an approved root without following symlinks.
+
+    access='read' opens an existing regular file.
+    access='write_new' creates a new file exclusively; overwrite/finalisation
+    is intentionally a separate operation.
+    """
+    if access not in {"read", "write_new"}:
+        raise ValueError("Unsupported local file access mode")
+    parts = _segments(relative_path)
+    permission = "read" if access == "read" else "write"
+    record = _root_record(owner_id, root_id, permission, path)
+    root_fd = _open_registered_root(record)
+    parent_fd = None
+    try:
+        parent_fd, name = _open_parent(root_fd, parts)
+        if access == "read":
+            flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC
+        else:
+            flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC
+        file_fd = os.open(name, flags, 0o600, dir_fd=parent_fd)
+        info = os.fstat(file_fd)
+        if not stat.S_ISREG(info.st_mode):
+            os.close(file_fd)
+            raise FilesystemAccessError("Only regular files can be transferred")
+        return os.fdopen(file_fd, "rb" if access == "read" else "wb")
+    except OSError as exc:
+        raise FilesystemAccessError("Local file could not be opened safely") from exc
+    finally:
+        if parent_fd is not None:
+            os.close(parent_fd)
+        os.close(root_fd)
+
+
+def list_local_directory(owner_id: str, root_id: str, relative_path: str = ".", *, path=None) -> list[dict]:
+    """List one directory; symlinks are reported as non-traversable entries."""
+    if relative_path == ".":
+        parts = []
+    else:
+        parts = _segments(relative_path)
+    record = _root_record(owner_id, root_id, "list", path)
+    root_fd = _open_registered_root(record)
+    current = os.dup(root_fd)
+    os.close(root_fd)
+    try:
+        for component in parts:
+            nxt = os.open(
+                component,
+                os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC,
+                dir_fd=current,
+            )
+            os.close(current)
+            current = nxt
+        entries = []
+        for name in sorted(os.listdir(current), key=str.casefold):
+            try:
+                info = os.stat(name, dir_fd=current, follow_symlinks=False)
+                kind = "directory" if stat.S_ISDIR(info.st_mode) else (
+                    "file" if stat.S_ISREG(info.st_mode) else "other"
+                )
+                entries.append({"name": name, "kind": kind,
+                                "size_bytes": info.st_size if kind == "file" else None,
+                                "modified_at": int(info.st_mtime)})
+            except FileNotFoundError:
+                continue
+        return entries
+    except OSError as exc:
+        raise FilesystemAccessError("Local directory could not be listed safely") from exc
+    finally:
+        os.close(current)
