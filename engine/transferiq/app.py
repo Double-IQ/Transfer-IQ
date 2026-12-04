@@ -5,6 +5,7 @@ out-of-band; no unauthenticated endpoint reveals or issues that capability.
 """
 from contextlib import asynccontextmanager
 from pathlib import Path
+import os
 import secrets
 import uuid
 
@@ -12,7 +13,7 @@ from fastapi import FastAPI, Request, Response
 from fastapi.responses import FileResponse, JSONResponse
 
 from .database import apply_migrations, connect
-from . import auth, connections, protocols, vault, transfers, filesystem, worker_runtime
+from . import auth, connections, protocols, vault, transfers, filesystem, worker_runtime, worker_supervisor
 
 ROOT = Path(__file__).resolve().parents[2]
 WEB = ROOT
@@ -25,7 +26,16 @@ COOKIE_MAX_AGE = 43200
 @asynccontextmanager
 async def lifespan(_app):
     apply_migrations()
-    yield
+    supervisor = None
+    if os.environ.get("TRANSFERIQ_WORKER_ENABLED", "1").strip().lower() not in {"0", "false", "no", "off"}:
+        supervisor = worker_supervisor.WorkerSupervisor()
+        supervisor.start()
+        _app.state.worker_supervisor = supervisor
+    try:
+        yield
+    finally:
+        if supervisor is not None:
+            supervisor.stop(timeout=5.0)
 
 
 app = FastAPI(title="TransferIQ Engine", docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
