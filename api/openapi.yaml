@@ -1389,12 +1389,24 @@ components:
     TransferState:
       type: string
       enum: [QUEUED, VALIDATING, CONNECTING, TRANSFERRING, VERIFYING, FINALISING, COMPLETED, RETRY_WAIT, PAUSED, CANCEL_REQUESTED, CANCELLED, FAILED, NEEDS_ATTENTION]
+    TransferStagingLocator:
+      type: object
+      description: Owner-only locator for an unresolved staging file; it is for inspection and must not be promoted or deleted automatically.
+      properties:
+        kind: { type: string, enum: [local, remote] }
+        root_id: { type: [string, 'null'] }
+        connection_id: { type: [string, 'null'] }
+        path: { type: string }
+        destination_path: { type: string }
+        inspection_required: { type: boolean, const: true }
+      required: [kind, path, destination_path, inspection_required]
     Transfer:
       type: object
       properties:
         id: { type: string }
         operation: { type: string }
         direction: { type: string, enum: [upload, download] }
+        staging: { oneOf: [{ $ref: '#/components/schemas/TransferStagingLocator' }, { type: 'null' }] }
         source: { $ref: '#/components/schemas/TransferEndpoint' }
         destination: { $ref: '#/components/schemas/TransferEndpoint' }
         state: { $ref: '#/components/schemas/TransferState' }
