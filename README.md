@@ -14,7 +14,7 @@
 
 ## Immediate MVP implementation status — 2026-12-04
 
-The responsive PWA and FastAPI engine now have authenticated connection-profile workflows, secure remote browsing, durable transfer-job records and the first worker execution primitives. SQLite uses restrictive local permissions, WAL mode, foreign-key enforcement and checksum-verified migrations.
+The responsive PWA and FastAPI engine now have authenticated connection-profile workflows, secure remote browsing, durable transfer jobs, a standalone queue-worker loop, and first-pass staged upload/download execution. SQLite uses restrictive local permissions, WAL mode, foreign-key enforcement and checksum-verified migrations.
 
 Implemented and tested:
 - Owner authentication, HTTPS-only session handling, CSRF checks and owner-scoped connection profile APIs.
@@ -24,21 +24,25 @@ Implemented and tested:
 - Atomic worker job claims, hashed one-time lease tokens, heartbeat fencing and conservative expiry handling. Expired workers are revoked and jobs require reconciliation rather than being blindly replayed.
 - Engine-owned local root bindings. Public APIs expose opaque root IDs and safe metadata only; absolute paths remain in the private engine database.
 - POSIX local filesystem browsing and file opening through directory descriptors with no-follow traversal, root inode checks, owner/permission checks and revocable grants.
-- Same-directory private staging files, fsync and atomic local finalisation with ask, skip, overwrite and rename conflict policies.
-- A first-pass remote-to-local download executor that streams into staging, records attempt progress and preserves partial data for reconciliation or conflict resolution.
-- Transfer queue read models now expose attempt number, state, byte progress, completion and safe error/conflict details.
+- Same-directory private local staging files, fsync and atomic local finalisation with ask, skip, overwrite and rename conflict policies.
+- A remote-to-local download executor with staged writes, byte progress, size verification and safe local finalisation.
+- A local-to-remote upload executor with source-file stability checks, staged remote writes, progress and persisted remote staging/finalisation metadata.
+- SFTP upload promotion: ordinary rename for an absent destination, explicit conflict handling, and atomic POSIX rename for overwrite only when the server advertises support.
+- A standalone worker service that polls the durable queue and runs both supported download and upload execution paths. It is separately launched; API-managed process supervision is not implemented.
+- Transfer queue read models expose attempt number, state, byte progress, completion and safe error/conflict details.
 
-The latest verified GitHub Actions run completed successfully: **59 tests passed**, with one non-blocking warning.
+The latest verified GitHub Actions run completed successfully: **71 tests passed**, with one non-blocking warning.
 
 **Important implementation boundaries — not yet a finished transfer product:**
-- The persistent worker process/lifecycle is not yet running automatically. The executor is a tested primitive, not an always-on queue consumer; the health endpoint correctly continues to report `transfers: false`.
-- The executor currently covers remote-to-local downloads. Uploads still need remote-side staging and atomic promotion; checksum verification is not yet supported by the protocol adapters.
+- FTP/FTPS uploads are now streamed to unique hidden remote staging files, but promotion is deliberately blocked. Standard FTP RNFR/RNTO does not guarantee safe no-replace semantics across servers; the engine retains the staging file and marks the job for attention rather than risking replacement of an existing destination. A verified server-specific promotion adapter is still required.
+- The worker loop is implemented as a separately launched process, but installation, startup-on-boot, supervision, graceful deployment upgrades and operational health integration remain outstanding.
+- Checksum verification, robust pause/resume/cancel/retry, complete restart reconciliation and remote staging cleanup are not yet implemented.
 - The trusted native OS folder-picker and first-run local pairing flow are not integrated. Root registration currently exists as an internal trusted provisioning helper; the API does not accept arbitrary absolute paths from the browser.
 - The secure local filesystem adapter currently targets POSIX directory-descriptor semantics. Windows and macOS-specific adapters and real-device validation remain outstanding.
 - Protected engine APIs require HTTPS. Local HTTPS certificate provisioning/trust and the polished first-run setup flow remain unresolved, so the app should not yet be treated as ready for normal end-user operation.
-- Pause/resume/cancel/retry controls, full recovery workflows, upload execution, and final end-to-end transfer validation remain outstanding.
+- Automated tests use controlled/fake protocol peers. Real FTP, FTPS and SFTP server interoperability, cross-platform end-to-end validation and release packaging remain outstanding.
 
-Next implementation priorities are the trusted local folder-selection/pairing flow, cross-platform filesystem adapters, persistent worker lifecycle, remote-side upload staging/finalisation, download reconciliation, and HTTPS provisioning. Keep transfer capability reporting disabled until those paths are genuinely operational.
+Next implementation priorities are FTP/FTPS server-specific safe promotion, remote staging reconciliation, worker lifecycle/supervision, trusted local folder selection/pairing, cross-platform filesystem adapters, HTTPS provisioning, and real-server end-to-end validation. Keep transfer capability reporting disabled until those paths are genuinely operational.
 
 # 1. Product vision and scope
 
