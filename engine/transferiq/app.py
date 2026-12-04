@@ -12,7 +12,7 @@ from fastapi import FastAPI, Request, Response
 from fastapi.responses import FileResponse, JSONResponse
 
 from .database import apply_migrations, connect
-from . import auth, connections, protocols, vault, transfers, filesystem
+from . import auth, connections, protocols, vault, transfers, filesystem, worker_runtime
 
 ROOT = Path(__file__).resolve().parents[2]
 WEB = ROOT
@@ -69,7 +69,12 @@ def _csrf_valid(request: Request) -> bool:
 
 @app.get("/api/health")
 async def health():
+    try:
+        worker = worker_runtime.worker_status()
+    except Exception:
+        worker = {"state": "unknown", "worker_id": None, "heartbeat_at": None}
     return JSONResponse({"service": "TransferIQ Engine", "status": "ready", "persistence": "ready",
+                         "worker": worker,
                          "capabilities": {"connections": True, "remote_browsing": True, "transfers": False}})
 
 
