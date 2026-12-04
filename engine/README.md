@@ -30,7 +30,7 @@ The database is stored in the user's application-data directory, or under `TRANS
 - Durable owner-scoped transfer queue, attempt records, byte progress and fenced worker leases.
 - Remote-to-local download execution with local staging, size verification and explicit attention states for conflicts or failures.
 - First-pass local-to-remote upload execution through unique remote staging files and source-stability checks. SFTP supports conflict-aware promotion (ask, skip, rename, atomic overwrite where the server supports the POSIX rename extension). FTP/FTPS uploads are staged but final promotion deliberately fails closed.
-- Standalone queue worker service. It claims the oldest queued job across both directions, preventing either direction from being starved:
+- Standalone queue worker service. A renewable singleton database lease prevents two worker processes using the same data directory from competing; the engine health endpoint reports worker liveness and last heartbeat. It claims the oldest queued job across both directions, preventing either direction from being starved:
   ```bash
   PYTHONPATH=engine python -m transferiq.worker_service
   ```
@@ -40,7 +40,7 @@ The database is stored in the user's application-data directory, or under `TRANS
 
 - Safe remote upload promotion is currently implemented for SFTP. FTP/FTPS uploads stream to a unique hidden staging file, but promotion is deliberately blocked until a server-specific atomic capability is verified; the staging file is retained and the job is parked in NEEDS_ATTENTION rather than risking destination replacement.
 - Checksum verification, pause/resume/cancel/retry controls and automatic restart reconciliation remain outstanding.
-- The worker service is a separate process and is not automatically supervised by the API application or installed as an operating-system service.
+- The worker service is a separate process with singleton lease protection and liveness reporting, but is not automatically supervised by the API application or installed as an operating-system service. It must still be launched and restarted by the host administrator.
 - Trusted HTTPS loopback provisioning and out-of-band setup-proof delivery remain outstanding.
 - Native folder picker/first-run pairing and secure Windows/macOS filesystem adapters remain outstanding; the current local filesystem adapter is POSIX-only.
 - SSH host-key enrollment UX and end-user installation/upgrade flows remain outstanding.
