@@ -23,13 +23,19 @@ log = logging.getLogger("transferiq.worker")
 def run_once(worker_id: str, *, path=None, allow_private: bool = False) -> dict | None:
     """Reconcile expired leases, then execute at most one supported transfer."""
     revoked = revoke_expired_leases(path=path)
-    claim = claim_next_job(worker_id, direction="download", path=path)
-    execute = executor.execute_download
-    if claim is None:
-        claim = claim_next_job(worker_id, direction="upload", path=path)
-        execute = executor.execute_upload
+    # Claim the oldest job across both directions so a steady stream of
+    # downloads cannot starve uploads (or vice versa).
+    claim = claim_next_job(worker_id, path=path)
     if claim is None:
         return {"state": "IDLE", "expired_leases_reconciled": revoked}
+    execute = {
+        "download": executor.execute_download,
+        "upload": executor.execute_upload,
+    }.get(claim.get("direction"))
+    if execute is None:
+        return {"job_id": claim.get("job_id"), "state": "NEEDS_ATTENTION",
+                "reason": "Unsupported transfer direction",
+                "expired_leases_reconciled": revoked}
     result = execute(claim, path=path, allow_private=allow_private)
     result["expired_leases_reconciled"] = revoked
     return result
