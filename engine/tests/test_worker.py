@@ -7,13 +7,13 @@ from transferiq.database import apply_migrations, connect
 from transferiq.connections import create_connection
 from transferiq.transfers import create_transfer
 from transferiq.worker import claim_next_job, heartbeat, revoke_expired_leases, LeaseError
+from transferiq.filesystem import register_root
 
 
 def setup_job(tmp_path):
     path = tmp_path / "worker.sqlite3"
     apply_migrations(path)
     owner = str(uuid.uuid4())
-    root = str(uuid.uuid4())
     now = int(time.time())
     db = connect(path)
     try:
@@ -21,14 +21,11 @@ def setup_job(tmp_path):
             "INSERT INTO owners(owner_id,password_hash,created_at,updated_at) VALUES(?,?,?,?)",
             (owner, "test-hash", now, now),
         )
-        db.execute(
-            """INSERT INTO filesystem_roots
-               (root_id,owner_id,display_name,engine_path_ref,permissions_json,created_at,updated_at)
-               VALUES(?,?,?,?,?,?,?)""",
-            (root, owner, "Test files", "root-ref", '{"read":true,"write":true}', now, now),
-        )
     finally:
         db.close()
+    root_path = tmp_path / "approved-root"
+    root_path.mkdir()
+    root = register_root(owner, "Test files", root_path, {"list": True, "read": True, "create": True}, path=path)["root_id"]
     profile = create_connection(owner, {
         "name": "Test server", "protocol": "sftp", "host": "files.example.test",
         "port": 22, "username": "test",
