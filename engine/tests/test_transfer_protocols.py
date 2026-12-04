@@ -37,3 +37,81 @@ def test_ftp_upload_streams_and_reports_cumulative_progress(monkeypatch):
     assert total==6
     assert progress==[3,6]
     assert calls["command"]=="STOR /incoming/a.bin"
+
+
+class FakeSFTP:
+    def __init__(self, files):
+        self.files = set(files)
+        self.calls = []
+        self.support_posix_rename = True
+    def stat(self, path):
+        import errno
+        if path not in self.files:
+            raise OSError(errno.ENOENT, "No such file")
+        return object()
+    def remove(self, path):
+        self.calls.append(("remove", path))
+        self.files.remove(path)
+    def rename(self, source, destination):
+        self.calls.append(("rename", source, destination))
+        if destination in self.files:
+            raise FileExistsError(destination)
+        self.files.remove(source)
+        self.files.add(destination)
+    def posix_rename(self, source, destination):
+        self.calls.append(("posix_rename", source, destination))
+        self.files.remove(source)
+        self.files.add(destination)
+
+
+def test_sftp_remote_promotion_creates_when_destination_absent():
+    sftp = FakeSFTP({"/incoming/.transferiq-stage.part"})
+    result = transfer_protocols.finalise_sftp_upload(
+        sftp, "/incoming/.transferiq-stage.part", "/incoming/report.csv", "ask"
+    )
+    assert result == {"action": "created", "destination_path": "/incoming/report.csv"}
+    assert "/incoming/report.csv" in sftp.files
+
+
+def test_sftp_remote_promotion_conflict_policies_are_safe():
+    stage = "/incoming/.transferiq-stage.part"
+    destination = "/incoming/report.csv"
+
+    ask = FakeSFTP({stage, destination})
+    with pytest.raises(transfer_protocols.RemoteConflictError):
+        transfer_protocols.finalise_sftp_upload(ask, stage, destination, "ask")
+    assert ask.files == {stage, destination}
+
+    skip = FakeSFTP({stage, destination})
+    result = transfer_protocols.finalise_sftp_upload(skip, stage, destination, "skip")
+    assert result["action"] == "skipped"
+    assert destination in skip.files and stage not in skip.files
+
+    rename = FakeSFTP({stage, destination})
+    result = transfer_protocols.finalise_sftp_upload(rename, stage, destination, "rename")
+    assert result["destination_path"] == "/incoming/report (1).csv"
+    assert result["action"] == "renamed"
+
+    overwrite = FakeSFTP({stage, destination})
+    result = transfer_protocols.finalise_sftp_upload(overwrite, stage, destination, "overwrite")
+    assert result["action"] == "overwritten"
+    assert destination in overwrite.files and stage not in overwrite.files
+
+
+def test_sftp_overwrite_fails_closed_without_atomic_extension():
+    stage = "/incoming/.transferiq-stage.part"
+    destination = "/incoming/report.csv"
+    sftp = FakeSFTP({stage, destination})
+    sftp.posix_rename = None
+    with pytest.raises(transfer_protocols.RemoteAtomicityUnsupported):
+        transfer_protocols.finalise_sftp_upload(sftp, stage, destination, "overwrite")
+    assert sftp.files == {stage, destination}
+
+
+def test_remote_staging_path_is_unique_sibling_and_safe():
+    first = transfer_protocols.remote_staging_path("/incoming/report.csv")
+    second = transfer_protocols.remote_staging_path("/incoming/report.csv")
+    assert first.startswith("/incoming/.transferiq-") and first.endswith(".part")
+    assert first != second
+    with pytest.raises(ValueError):
+        transfer_protocols.remote_staging_path("/incoming/../report.csv")
