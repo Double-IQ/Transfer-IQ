@@ -67,6 +67,7 @@
         const direction=document.createElement("td");direction.textContent=job.direction==="upload"?"UPLOAD":"DOWNLOAD";
         const state=document.createElement("td");state.textContent=job.state;
         const progress=document.createElement("td");const transferred=Number(job.bytes_confirmed||0);const total=job.total_bytes==null?null:Number(job.total_bytes);if(job.state==="QUEUED"){progress.textContent="Waiting for worker";}else if(job.state==="COMPLETED"){progress.textContent=formatBytes(transferred)+" complete";}else if(job.state==="NEEDS_ATTENTION"){progress.textContent=job.conflict?"Resolve destination conflict":(job.error?.message||"Needs attention");}else if(transferred>0){progress.textContent=total&&total>0?formatBytes(transferred)+" / "+formatBytes(total):formatBytes(transferred)+" transferred";}else{progress.textContent=job.state;}
+        if(job.staging){const note=document.createElement("small");note.className="staging-note";note.textContent="Staging file retained for inspection: "+job.staging.path;progress.append(document.createElement("br"),note);}
         tr.append(file,direction,state,progress);rows.append(tr);
       });
     }catch(e){$("queueEmpty").hidden=false;$("queueEmpty").textContent="Could not load transfer queue: "+e.message;}
