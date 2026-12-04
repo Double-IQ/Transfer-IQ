@@ -6,7 +6,7 @@ import pytest
 
 from transferiq.database import apply_migrations, connect
 from transferiq.filesystem import (
-    FilesystemAccessError, RootNotFound, list_local_directory,
+    FilesystemAccessError, RootNotFound, disable_root, list_local_directory,
     open_local_file, register_root,
 )
 
@@ -59,14 +59,14 @@ def test_rejects_traversal_symlinks_and_non_regular_files(tmp_path):
     (root_path / "escape").symlink_to(outside)
     (root_path / "folder-link").symlink_to(tmp_path, target_is_directory=True)
     root = register_root(
-        owner, "Safe", root_path, {"list": True, "read": True, "write": True},
+        owner, "Safe", root_path, {"list": True, "read": True, "create": True},
         path=db_path,
     )
     with pytest.raises(ValueError, match="unsafe"):
         open_local_file(owner, root["root_id"], "../outside.txt", path=db_path)
     with pytest.raises(FilesystemAccessError):
         open_local_file(owner, root["root_id"], "escape", path=db_path)
-    with pytest.raises(OSError):
+    with pytest.raises(FilesystemAccessError):
         list_local_directory(owner, root["root_id"], "folder-link", path=db_path)
     entries = list_local_directory(owner, root["root_id"], path=db_path)
     assert next(item for item in entries if item["name"] == "escape")["kind"] == "other"
@@ -78,7 +78,7 @@ def test_write_new_is_exclusive_and_root_replacement_is_detected(tmp_path):
     root_path = tmp_path / "allowed"
     root_path.mkdir()
     root = register_root(
-        owner, "Writable", root_path, {"list": True, "write": True},
+        owner, "Writable", root_path, {"list": True, "create": True},
         path=db_path,
     )
     with open_local_file(owner, root["root_id"], "new.bin", access="write_new", path=db_path) as stream:
@@ -97,7 +97,21 @@ def test_registration_requires_existing_absolute_directory_and_valid_permissions
     db_path, owner = owner_db(tmp_path)
     with pytest.raises(ValueError, match="absolute"):
         register_root(owner, "Relative", "relative/path", {"read": True}, path=db_path)
+    file_path = tmp_path / "not-a-directory"
+    file_path.write_text("x")
     with pytest.raises(ValueError, match="directory"):
-        register_root(owner, "File", tmp_path / "file.txt", {"read": True}, path=db_path)
+        register_root(owner, "File", file_path, {"read": True}, path=db_path)
     with pytest.raises(ValueError, match="permissions"):
         register_root(owner, "Bad permissions", tmp_path, {"read": "yes"}, path=db_path)
+
+
+@pytest.mark.skipif(os.name != "posix", reason="first secure adapter uses POSIX directory descriptors")
+def test_root_grant_can_be_revoked(tmp_path):
+    db_path, owner = owner_db(tmp_path)
+    root_path = tmp_path / "allowed"
+    root_path.mkdir()
+    root = register_root(owner, "Revocable", root_path, {"list": True}, path=db_path)
+    assert disable_root(owner, root["root_id"], path=db_path) is True
+    assert disable_root(owner, root["root_id"], path=db_path) is False
+    with pytest.raises(RootNotFound):
+        list_local_directory(owner, root["root_id"], path=db_path)
