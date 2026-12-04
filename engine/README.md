@@ -1,32 +1,47 @@
-# TransferIQ engine — early implementation build
+# TransferIQ engine — development build
 
 ## Requirements
 
-Python 3.10 or newer. Install the dependencies from the repository root:
+Python 3.10 or newer. Install dependencies from the repository root:
 
 ```bash
 python -m venv .venv
 # Activate the virtual environment
 python -m pip install -r engine/requirements.txt
-PYTHONPATH=engine python -m transferiq.app
 ```
 
-Open http://127.0.0.1:8765.
+The ASGI application is `transferiq.app:app`. The current developer launch binds to loopback at `127.0.0.1:8765` over HTTP:
 
-The engine binds to loopback only and serves the PWA shell plus `GET /api/health`. On startup it initializes the SQLite schema under the user's application data directory (or `TRANSFERIQ_DATA_DIR` if configured). Database files are restricted to the current user.
+```bash
+PYTHONPATH=engine python -m uvicorn transferiq.app:app --host 127.0.0.1 --port 8765
+```
 
-## Implemented engine modules
+The database is stored in the user's application-data directory, or under `TRANSFERIQ_DATA_DIR` when configured. SQLite files are created with private permissions.
 
-- SQLite migrations and owner-scoped connection profile persistence.
-- Argon2 password hashing, one-time setup-proof and database-backed session primitives (not yet exposed as HTTP routes).
-- FTP and explicit-FTPS directory-listing adapters.
-- SFTP directory-listing adapter with strict known-hosts verification.
-- DNS destination screening and pinned socket connections; private destinations are denied unless an explicit local-network policy is passed by the caller.
-- Remote path validation and FTP passive-address pinning.
-- OS keyring credential storage with no plaintext or SQLite fallback.
+**Important:** authentication, profile mutation, credential operations, remote connection tests/browsing, local-root browsing and transfer creation require HTTPS. Trusted local HTTPS provisioning and the first-run trusted setup flow are not implemented yet. The HTTP developer launch is therefore useful for the shell and health checks, not a complete usable client. Do not expose this build to a LAN or public network.
 
-## Not integrated yet
+## Implemented
 
-This is not yet a usable transfer client. The engine does not yet expose authenticated connection/profile/credential/browse API routes, and the PWA does not yet authenticate or invoke the protocol adapters. Trusted first-run proof provisioning, HTTPS loopback, HTTP session-cookie and CSRF enforcement, OS credential-vault availability handling in the UI, and SSH host-key enrollment still need integration. Local filesystem roots, upload/download workers and the persistent transfer queue are also outstanding.
+- Owner setup/login/session primitives, Argon2 password hashing, opaque session tokens and CSRF protection.
+- Owner-scoped connection profile and credential APIs; secrets are stored in the OS keyring, not SQLite.
+- FTP, explicit FTPS and SFTP connection tests and remote directory listing, with TLS validation, strict SSH known-hosts checking, DNS screening and pinned connections.
+- POSIX local filesystem roots with opaque IDs, descriptor-based no-follow traversal, owner scoping and revocation.
+- Safe local staging files and atomic local finalisation with ask, skip, overwrite and rename conflict policies.
+- Durable owner-scoped transfer queue, attempt records, byte progress and fenced worker leases.
+- First-pass remote-to-local download execution with staging, size verification and explicit attention states for conflicts or failures.
+- Standalone queue worker service. It currently claims **download jobs only**:
+  ```bash
+  PYTHONPATH=engine python -m transferiq.worker_service
+  ```
+  Stop it with Ctrl+C or a termination signal. It uses the same configured engine database.
 
-The current health endpoint correctly reports connections, remote browsing and transfers as unavailable. Do not expose this developer build to a LAN or public network. The current local HTTP origin is not a trusted secure origin, so authentication must remain unavailable until the engine provisions trusted HTTPS loopback.
+## Not yet production-ready
+
+- Remote upload staging and safe remote-side promotion are not implemented; upload jobs must not be run by the download worker.
+- Checksum verification, pause/resume/cancel/retry controls and automatic restart reconciliation remain outstanding.
+- The worker service is a separate process and is not automatically supervised by the API application or installed as an operating-system service.
+- Trusted HTTPS loopback provisioning and out-of-band setup-proof delivery remain outstanding.
+- Native folder picker/first-run pairing and secure Windows/macOS filesystem adapters remain outstanding; the current local filesystem adapter is POSIX-only.
+- SSH host-key enrollment UX and end-user installation/upgrade flows remain outstanding.
+
+The health endpoint intentionally continues to report transfers unavailable until the complete supported worker lifecycle and transfer capabilities are integrated and validated.
