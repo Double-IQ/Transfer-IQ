@@ -12,23 +12,33 @@
 ---
 
 
-## Immediate MVP implementation status — 2026-12-03
+## Immediate MVP implementation status — 2026-12-04
 
-The project is in active application implementation. The repository contains the responsive PWA shell and a Python/FastAPI engine that serves it, reports health, and initializes the existing SQLite schema on startup. The database uses restrictive local file permissions, WAL mode, foreign-key enforcement and checksum-verified migrations.
+The responsive PWA and FastAPI engine now have authenticated connection-profile workflows, secure remote browsing, durable transfer-job records and the first worker execution primitives. SQLite uses restrictive local permissions, WAL mode, foreign-key enforcement and checksum-verified migrations.
 
-The engine now also contains:
-- Owner-scoped connection profile persistence with version checks, soft deletion and safe API-shaped profile data.
-- A fail-closed OS credential-vault adapter using the platform keyring; no plaintext or SQLite fallback is permitted. Profile credential replacement stores a vault reference rather than the secret in SQLite.
-- Argon2 owner-password hashing, one-time first-owner setup proofs (hashed, five-minute expiry and single use), hashed opaque session tokens, sliding idle expiry, absolute expiry and logout primitives.
-- FTP and explicit-FTPS directory-listing adapters using system certificate validation.
-- SFTP directory-listing adapter using Paramiko and strict known-hosts verification (unknown SSH host keys are rejected; they are never auto-accepted).
-- Outbound destination screening and address pinning for protocol sockets; private destinations are rejected by default, with an explicit local-network policy flag available to the engine layer.
-- Remote path validation, unified protocol dispatch and FTP passive-mode handling that ignores the server-advertised PASV host and reuses the validated control-peer address.
+Implemented and tested:
+- Owner authentication, HTTPS-only session handling, CSRF checks and owner-scoped connection profile APIs.
+- FTP, explicit FTPS and SFTP directory browsing with outbound destination screening, address pinning, system TLS trust and strict SSH known-hosts validation.
+- OS credential-vault storage; credentials are not returned by profile APIs or stored in ordinary SQLite fields.
+- Durable transfer queue creation, listing and retrieval, with owner-scoped endpoints and validated local/remote endpoints.
+- Atomic worker job claims, hashed one-time lease tokens, heartbeat fencing and conservative expiry handling. Expired workers are revoked and jobs require reconciliation rather than being blindly replayed.
+- Engine-owned local root bindings. Public APIs expose opaque root IDs and safe metadata only; absolute paths remain in the private engine database.
+- POSIX local filesystem browsing and file opening through directory descriptors with no-follow traversal, root inode checks, owner/permission checks and revocable grants.
+- Same-directory private staging files, fsync and atomic local finalisation with ask, skip, overwrite and rename conflict policies.
+- A first-pass remote-to-local download executor that streams into staging, records attempt progress and preserves partial data for reconciliation or conflict resolution.
+- Transfer queue read models now expose attempt number, state, byte progress, completion and safe error/conflict details.
 
-**Important implementation boundary:** these are engine modules and tested primitives, not yet an end-to-end connected product. The PWA does not yet authenticate to the engine, create/manage profiles through API routes, store credentials in an OS credential vault, invoke protocol adapters from authenticated requests, or display remote listings. Local filesystem browsing, upload/download execution and the persistent transfer queue are also still outstanding. The health endpoint continues to report connection, remote-browsing and transfer capabilities as unavailable until those integrated paths are implemented.
+The latest verified GitHub Actions run completed successfully: **59 tests passed**, with one non-blocking warning.
 
-Latest application CI is being used to validate each slice. The next integration work is trusted first-run proof provisioning, HTTPS loopback and CSRF enforcement, authenticated HTTP routes for profile/credential operations, and authenticated remote-browse operations. Research expansion remains paused unless it directly unblocks implementation.
+**Important implementation boundaries — not yet a finished transfer product:**
+- The persistent worker process/lifecycle is not yet running automatically. The executor is a tested primitive, not an always-on queue consumer; the health endpoint correctly continues to report `transfers: false`.
+- The executor currently covers remote-to-local downloads. Uploads still need remote-side staging and atomic promotion; checksum verification is not yet supported by the protocol adapters.
+- The trusted native OS folder-picker and first-run local pairing flow are not integrated. Root registration currently exists as an internal trusted provisioning helper; the API does not accept arbitrary absolute paths from the browser.
+- The secure local filesystem adapter currently targets POSIX directory-descriptor semantics. Windows and macOS-specific adapters and real-device validation remain outstanding.
+- Protected engine APIs require HTTPS. Local HTTPS certificate provisioning/trust and the polished first-run setup flow remain unresolved, so the app should not yet be treated as ready for normal end-user operation.
+- Pause/resume/cancel/retry controls, full recovery workflows, upload execution, and final end-to-end transfer validation remain outstanding.
 
+Next implementation priorities are the trusted local folder-selection/pairing flow, cross-platform filesystem adapters, persistent worker lifecycle, remote-side upload staging/finalisation, download reconciliation, and HTTPS provisioning. Keep transfer capability reporting disabled until those paths are genuinely operational.
 
 # 1. Product vision and scope
 
