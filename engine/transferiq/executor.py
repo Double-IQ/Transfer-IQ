@@ -101,8 +101,9 @@ def _progress(claim: dict, count: int, *, path=None) -> None:
         _fenced_row(db, claim, now)
         db.execute(
             """UPDATE transfer_attempts SET bytes_read=MAX(bytes_read,?),
-               bytes_written=MAX(bytes_written,?) WHERE attempt_id=? AND ended_at IS NULL""",
-            (count, count, claim["attempt_id"]),
+               bytes_written=MAX(bytes_written,?),bytes_confirmed=MAX(bytes_confirmed,?)
+               WHERE attempt_id=? AND ended_at IS NULL""",
+            (count, count, count, claim["attempt_id"]),
         )
         db.commit()
     except Exception:
