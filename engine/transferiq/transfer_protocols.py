@@ -54,14 +54,20 @@ def transfer_remote_file(profile: dict, credential: dict, local_file: BinaryIO,
                 return target.address, data_port
             client.makepasv = pinned_makepasv
             if direction == "upload":
-                if conflict_policy is not None:
-                    raise RemoteAtomicityUnsupported("Safe staged promotion is not yet supported for FTP/FTPS")
+                # FTP/FTPS has no standard atomic no-replace rename operation.
+                # Upload to a unique sibling first; promotion deliberately fails
+                # closed until a server-specific safe rename capability exists.
+                target_path = remote_staging_path(remote_path)
+                if staging_callback:
+                    staging_callback(target_path)
                 local_file.seek(0)
                 def sent(block):
                     nonlocal transferred
                     transferred += len(block)
                     callback(transferred)
-                client.storbinary("STOR " + remote_path, local_file, blocksize=256 * 1024, callback=sent)
+                client.storbinary("STOR " + target_path, local_file, blocksize=256 * 1024, callback=sent)
+                if conflict_policy is not None:
+                    finalise_ftp_upload(client, target_path, remote_path, conflict_policy)
             else:
                 def received(block):
                     nonlocal transferred
@@ -156,6 +162,26 @@ def remote_staging_path(destination: str) -> str:
     parent, _, name = destination.rpartition("/")
     staging = f".transferiq-{secrets.token_hex(16)}.part"
     return f"{parent}/{staging}" if parent else f"/{staging}"
+
+
+def finalise_ftp_upload(client, staging_path: str, destination: str,
+                         conflict_policy: str) -> dict:
+    """Fail closed when FTP cannot prove atomic no-replace/replace promotion.
+
+    RFC-style FTP RNFR/RNTO does not provide a portable no-replace guarantee:
+    server implementations may replace an existing destination. Do not issue
+    RNTO against the user's destination until a tested server-specific atomic
+    promotion capability is available. The completed staging object is retained
+    so the transfer can be reconciled without damaging the destination.
+    """
+    protocols._safe_path(staging_path)
+    protocols._safe_path(destination)
+    if conflict_policy not in {"ask", "skip", "overwrite", "rename"}:
+        raise ValueError("Invalid remote conflict policy")
+    raise RemoteAtomicityUnsupported(
+        "FTP/FTPS server has no verified atomic promotion capability; "
+        "the uploaded staging file was retained and the destination was not changed"
+    )
 
 
 def finalise_sftp_upload(sftp, staging_path: str, destination: str,
