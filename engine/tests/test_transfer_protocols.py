@@ -167,3 +167,12 @@ def test_sftp_upload_uses_remote_stage_then_promotes(monkeypatch):
     assert finalised == [{"action": "created", "destination_path": "/incoming/report.bin"}]
     assert "/incoming/report.bin" in sftp.files
     assert staged[0] not in sftp.files
+
+
+def test_upload_requires_explicit_conflict_policy_before_connecting():
+    profile={"protocol":"ftp","host":"files.example.test","port":21,"username":"user","options":{}}
+    with pytest.raises(ValueError,match="explicit remote conflict policy"):
+        transfer_protocols.transfer_remote_file(
+            profile,{"method":"password","password":"secret"},io.BytesIO(b"data"),
+            "/incoming/file.bin","upload"
+        )
