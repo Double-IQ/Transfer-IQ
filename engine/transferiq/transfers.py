@@ -1,7 +1,8 @@
-"""Owner-scoped durable transfer queue records.
+"""Owner-scoped durable transfer queue records and safe public snapshots.
 
-Execution is deliberately separate: queued records survive engine restarts and
-are claimed only by a future worker after local-root and protocol adapters exist.
+Jobs survive engine restarts and are claimed by the standalone worker. Public
+snapshots expose only validated, owner-scoped staging locators for unresolved
+jobs so the owner can inspect partial files without automatic promotion/deletion.
 """
 from __future__ import annotations
 import json
