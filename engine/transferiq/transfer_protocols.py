@@ -126,3 +126,86 @@ def transfer_remote_file(profile: dict, credential: dict, local_file: BinaryIO,
     finally:
         client.close()
         sock.close()
+
+
+class RemoteConflictError(RuntimeError):
+    """A remote destination exists and needs an explicit conflict decision."""
+
+
+class RemoteAtomicityUnsupported(RuntimeError):
+    """The server cannot guarantee the requested atomic promotion."""
+
+
+def remote_staging_path(destination: str) -> str:
+    """Return a unique hidden staging sibling without changing the destination."""
+    import secrets
+    destination = protocols._safe_path(destination)
+    parent, _, name = destination.rpartition("/")
+    staging = f".transferiq-{secrets.token_hex(16)}.part"
+    return f"{parent}/{staging}" if parent else f"/{staging}"
+
+
+def finalise_sftp_upload(sftp, staging_path: str, destination: str,
+                         conflict_policy: str) -> dict:
+    """Promote a completed SFTP staging file without deleting a destination first.
+
+    Overwrite is permitted only through the server's atomic posix-rename
+    extension. Ordinary SFTP rename is used only when the destination is absent.
+    """
+    staging_path = protocols._safe_path(staging_path)
+    destination = protocols._safe_path(destination)
+    if conflict_policy not in {"ask", "skip", "overwrite", "rename"}:
+        raise ValueError("Invalid remote conflict policy")
+
+    def exists(path: str) -> bool:
+        try:
+            sftp.stat(path)
+            return True
+        except OSError as exc:
+            import errno
+            if getattr(exc, "errno", None) == errno.ENOENT:
+                return False
+            # Paramiko commonly maps an SFTP NO_SUCH_FILE response to IOError
+            # without errno. Inspect its protocol status, never treat permission
+            # failures as absence.
+            if getattr(exc, "errno", None) is None and str(exc).lower() in {"no such file", "no such file or directory"}:
+                return False
+            raise
+
+    if not exists(staging_path):
+        raise FileNotFoundError("Remote staging file is missing")
+
+    target = destination
+    if exists(destination):
+        if conflict_policy == "ask":
+            raise RemoteConflictError("Remote destination already exists")
+        if conflict_policy == "skip":
+            sftp.remove(staging_path)
+            return {"action": "skipped", "destination_path": destination}
+        if conflict_policy == "rename":
+            parent, _, name = destination.rpartition("/")
+            stem, dot, suffix = name.rpartition(".")
+            if not dot or not stem:
+                stem, suffix = name, ""
+            for index in range(1, 10000):
+                candidate_name = f"{stem} ({index})" + (f".{suffix}" if suffix else "")
+                candidate = f"{parent}/{candidate_name}" if parent else f"/{candidate_name}"
+                if not exists(candidate):
+                    target = candidate
+                    break
+            else:
+                raise RemoteConflictError("No available remote renamed destination")
+        elif conflict_policy == "overwrite":
+            promote = getattr(sftp, "posix_rename", None)
+            if not callable(promote):
+                raise RemoteAtomicityUnsupported(
+                    "Server does not support atomic overwrite; existing destination was left untouched"
+                )
+            promote(staging_path, destination)
+            return {"action": "overwritten", "destination_path": destination}
+
+    # The destination was absent, or a free renamed target was selected.
+    # Standard SFTP rename must fail rather than replace an existing target.
+    sftp.rename(staging_path, target)
+    return {"action": "renamed" if target != destination else "created",
+            "destination_path": target}
