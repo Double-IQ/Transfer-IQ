@@ -29,7 +29,7 @@ The database is stored in the user's application-data directory, or under `TRANS
 - Safe local staging files and atomic local finalisation with ask, skip, overwrite and rename conflict policies.
 - Durable owner-scoped transfer queue, attempt records, byte progress and fenced worker leases.
 - Remote-to-local download execution with local staging, size verification and explicit attention states for conflicts or failures.
-- First-pass local-to-remote SFTP upload execution through unique remote staging files, source-stability checks, and conflict-aware promotion (ask, skip, rename, atomic overwrite where the server supports the POSIX rename extension).
+- First-pass local-to-remote upload execution through unique remote staging files and source-stability checks. SFTP supports conflict-aware promotion (ask, skip, rename, atomic overwrite where the server supports the POSIX rename extension). FTP/FTPS uploads are staged but final promotion deliberately fails closed.
 - Standalone queue worker service. It currently claims download jobs first, then upload jobs when no download is queued:
   ```bash
   PYTHONPATH=engine python -m transferiq.worker_service
@@ -38,7 +38,7 @@ The database is stored in the user's application-data directory, or under `TRANS
 
 ## Not yet production-ready
 
-- Safe remote upload staging/promotion is currently implemented for SFTP. FTP/FTPS uploads are deliberately rejected by the executor until server-specific atomic promotion can be guaranteed; those jobs are parked in NEEDS_ATTENTION rather than overwriting unsafely.
+- Safe remote upload promotion is currently implemented for SFTP. FTP/FTPS uploads stream to a unique hidden staging file, but promotion is deliberately blocked until a server-specific atomic capability is verified; the staging file is retained and the job is parked in NEEDS_ATTENTION rather than risking destination replacement.
 - Checksum verification, pause/resume/cancel/retry controls and automatic restart reconciliation remain outstanding.
 - The worker service is a separate process and is not automatically supervised by the API application or installed as an operating-system service.
 - Trusted HTTPS loopback provisioning and out-of-band setup-proof delivery remain outstanding.
