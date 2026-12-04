@@ -16,6 +16,7 @@ import time
 from . import executor
 from .database import apply_migrations
 from .worker import claim_next_job, revoke_expired_leases
+from . import worker_runtime
 
 log = logging.getLogger("transferiq.worker")
 
@@ -61,6 +62,34 @@ def run_forever(worker_id: str, *, stop_event: threading.Event | None = None,
             stop.wait(poll_interval)
 
 
+def run_with_process_lease(worker_id: str, *, stop_event: threading.Event | None = None,
+                           poll_interval: float = 2.0, path=None,
+                           allow_private: bool = False) -> None:
+    """Run one worker process under a renewable singleton database lease."""
+    stop = stop_event or threading.Event()
+    token = worker_runtime.acquire_worker(worker_id, path=path)
+    heartbeat_stop = threading.Event()
+
+    def maintain_lease():
+        while not heartbeat_stop.wait(10):
+            try:
+                worker_runtime.heartbeat_worker(token, path=path)
+            except Exception:
+                log.error("Transfer worker process lease was lost; stopping queue polling")
+                stop.set()
+                return
+
+    heartbeat_thread = threading.Thread(target=maintain_lease, name="transferiq-worker-lease", daemon=True)
+    heartbeat_thread.start()
+    try:
+        run_forever(worker_id, stop_event=stop, poll_interval=poll_interval,
+                    path=path, allow_private=allow_private)
+    finally:
+        heartbeat_stop.set()
+        heartbeat_thread.join(timeout=2)
+        worker_runtime.release_worker(token, path=path)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="TransferIQ upload/download queue worker")
     parser.add_argument("--worker-id", default=f"transfer-worker-{os.getpid()}")
@@ -70,7 +99,10 @@ def main() -> None:
     stop = threading.Event()
     for sig in (signal.SIGINT, signal.SIGTERM):
         signal.signal(sig, lambda _signum, _frame: stop.set())
-    run_forever(args.worker_id, stop_event=stop, poll_interval=args.poll_interval)
+    try:
+        run_with_process_lease(args.worker_id, stop_event=stop, poll_interval=args.poll_interval)
+    except worker_runtime.WorkerAlreadyRunning:
+        parser.error("Another TransferIQ worker is already active for this data directory")
 
 
 if __name__ == "__main__":
