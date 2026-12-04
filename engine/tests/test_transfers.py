@@ -82,3 +82,61 @@ def test_transfer_rejects_root_without_engine_binding(tmp_path):
         db.close()
     with pytest.raises(ValueError, match="not owned"):
         create_transfer(owner, payload(root, connection), path=path)
+
+
+def test_needs_attention_transfer_exposes_only_validated_remote_stage(tmp_path):
+    import json
+    path, owner, root, connection = setup_owner(tmp_path)
+    job = create_transfer(owner, payload(root, connection), path=path)
+    now = int(time.time())
+    attempt = str(uuid.uuid4())
+    stage = "/incoming/.transferiq-" + "a" * 32 + ".part"
+    db = connect(path)
+    try:
+        db.execute(
+            """INSERT INTO transfer_attempts
+               (attempt_id,job_id,attempt_number,state,started_at,ended_at,created_at,staging_identity_json)
+               VALUES(?,?,1,'NEEDS_ATTENTION',?,?,?,?)""",
+            (attempt, job["id"], now, now, now, json.dumps({
+                "kind": "remote_upload", "connection_id": connection,
+                "destination_path": "/incoming/monthly.csv", "staging_path": stage,
+            })),
+        )
+        db.execute(
+            "UPDATE transfer_jobs SET state='NEEDS_ATTENTION',current_attempt_id=? WHERE job_id=?",
+            (attempt, job["id"]),
+        )
+    finally:
+        db.close()
+    result = get_transfer(owner, job["id"], path=path)
+    assert result["staging"] == {
+        "kind": "remote", "connection_id": connection, "path": stage,
+        "destination_path": "/incoming/monthly.csv", "inspection_required": True,
+    }
+
+
+def test_staging_metadata_is_hidden_when_locator_does_not_match_destination(tmp_path):
+    import json
+    path, owner, root, connection = setup_owner(tmp_path)
+    job = create_transfer(owner, payload(root, connection), path=path)
+    now = int(time.time())
+    attempt = str(uuid.uuid4())
+    db = connect(path)
+    try:
+        db.execute(
+            """INSERT INTO transfer_attempts
+               (attempt_id,job_id,attempt_number,state,started_at,ended_at,created_at,staging_identity_json)
+               VALUES(?,?,1,'NEEDS_ATTENTION',?,?,?,?)""",
+            (attempt, job["id"], now, now, now, json.dumps({
+                "kind": "remote_upload", "connection_id": connection,
+                "destination_path": "/elsewhere/other.csv",
+                "staging_path": "/elsewhere/.transferiq-" + "b" * 32 + ".part",
+            })),
+        )
+        db.execute(
+            "UPDATE transfer_jobs SET state='NEEDS_ATTENTION',current_attempt_id=? WHERE job_id=?",
+            (attempt, job["id"]),
+        )
+    finally:
+        db.close()
+    assert get_transfer(owner, job["id"], path=path)["staging"] is None
