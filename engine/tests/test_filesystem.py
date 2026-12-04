@@ -6,7 +6,7 @@ import pytest
 
 from transferiq.database import apply_migrations, connect
 from transferiq.filesystem import (
-    FilesystemAccessError, RootNotFound, disable_root, list_local_directory, list_roots,
+    FilesystemAccessError, LocalConflictError, RootNotFound, create_staging_file, discard_staging_file, disable_root, finalise_staging_file, list_local_directory, list_roots,
     open_local_file, register_root,
 )
 
@@ -134,3 +134,60 @@ def test_root_listing_exposes_only_opaque_public_metadata(tmp_path):
     assert listed[0]["availability"] == "available"
     assert "canonical_path" not in listed[0]
     assert str(root_path) not in repr(listed)
+
+
+@pytest.mark.skipif(os.name != "posix", reason="first secure adapter uses POSIX directory descriptors")
+def test_staging_file_promotes_atomically_and_honours_conflict_policies(tmp_path):
+    db_path, owner = owner_db(tmp_path)
+    root_path = tmp_path / "destination"
+    root_path.mkdir()
+    root = register_root(
+        owner, "Downloads", root_path,
+        {"list": True, "create": True, "rename": True, "read": True}, path=db_path,
+    )
+    stage, stream = create_staging_file(owner, root["root_id"], "report.txt", path=db_path)
+    stream.write(b"verified payload")
+    stream.flush()
+    os.fsync(stream.fileno())
+    stream.close()
+    result = finalise_staging_file(owner, root["root_id"], "report.txt", stage, "ask", path=db_path)
+    assert result == {"status": "completed", "destination_name": "report.txt", "size_bytes": 16}
+    assert (root_path / "report.txt").read_bytes() == b"verified payload"
+
+    stage, stream = create_staging_file(owner, root["root_id"], "report.txt", path=db_path)
+    stream.write(b"replacement")
+    stream.close()
+    with pytest.raises(LocalConflictError, match="already exists"):
+        finalise_staging_file(owner, root["root_id"], "report.txt", stage, "ask", path=db_path)
+    assert discard_staging_file(owner, root["root_id"], "report.txt", stage, path=db_path) is True
+
+    stage, stream = create_staging_file(owner, root["root_id"], "report.txt", path=db_path)
+    stream.write(b"replacement")
+    stream.close()
+    skipped = finalise_staging_file(owner, root["root_id"], "report.txt", stage, "skip", path=db_path)
+    assert skipped["status"] == "skipped"
+    assert (root_path / "report.txt").read_bytes() == b"verified payload"
+
+    stage, stream = create_staging_file(owner, root["root_id"], "report.txt", path=db_path)
+    stream.write(b"overwritten")
+    stream.close()
+    replaced = finalise_staging_file(owner, root["root_id"], "report.txt", stage, "overwrite", path=db_path)
+    assert replaced["status"] == "completed"
+    assert (root_path / "report.txt").read_bytes() == b"overwritten"
+
+    stage, stream = create_staging_file(owner, root["root_id"], "report.txt", path=db_path)
+    stream.write(b"renamed")
+    stream.close()
+    renamed = finalise_staging_file(owner, root["root_id"], "report.txt", stage, "rename", path=db_path)
+    assert renamed["destination_name"] == "report (1).txt"
+    assert (root_path / "report (1).txt").read_bytes() == b"renamed"
+
+
+@pytest.mark.skipif(os.name != "posix", reason="first secure adapter uses POSIX directory descriptors")
+def test_staging_requires_create_and_rename_permissions(tmp_path):
+    db_path, owner = owner_db(tmp_path)
+    root_path = tmp_path / "destination"
+    root_path.mkdir()
+    root = register_root(owner, "Limited", root_path, {"create": True}, path=db_path)
+    with pytest.raises(FilesystemAccessError, match="finalisation"):
+        create_staging_file(owner, root["root_id"], "report.txt", path=db_path)
