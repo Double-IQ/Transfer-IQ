@@ -6,6 +6,7 @@ filesystem-root resolution and the execution/recovery policy remain separate.
 from __future__ import annotations
 
 import hashlib
+import re
 import secrets
 import time
 import uuid
@@ -18,9 +19,7 @@ class LeaseError(RuntimeError):
 
 
 def _worker_id(value: str) -> str:
-    if not isinstance(value, str) or not value.strip() or len(value) > 128:
-        raise ValueError("Invalid worker identity")
-    if any(ord(ch) < 33 or ord(ch) > 126 for ch in value):
+    if not isinstance(value, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,127}", value):
         raise ValueError("Invalid worker identity")
     return value
 
