@@ -48,3 +48,15 @@ def test_worker_loop_validates_poll_interval_and_honours_stop(monkeypatch):
     monkeypatch.setattr(worker_service, "run_once",
                         lambda *_args, **_kwargs: (_ for _ in ()).throw(AssertionError("must not run")))
     worker_service.run_forever("worker-test", stop_event=stop)
+
+
+def test_worker_service_holds_and_releases_process_lease(tmp_path):
+    from transferiq.database import apply_migrations
+    from transferiq.worker_runtime import worker_status
+
+    db_path = tmp_path / "worker.sqlite3"
+    apply_migrations(db_path)
+    stop = threading.Event()
+    stop.set()
+    worker_service.run_with_process_lease("worker-service-test", stop_event=stop, path=db_path)
+    assert worker_status(path=db_path)["state"] == "offline"
