@@ -3,7 +3,7 @@ import threading
 from transferiq import worker_service
 
 
-def test_run_once_claims_only_downloads_and_executes_claim(monkeypatch):
+def test_run_once_claims_oldest_transfer_and_dispatches_download(monkeypatch):
     claim = {"job_id": "job-1", "direction": "download"}
     calls = []
     monkeypatch.setattr(worker_service, "revoke_expired_leases", lambda **_kwargs: 2)
@@ -14,21 +14,17 @@ def test_run_once_claims_only_downloads_and_executes_claim(monkeypatch):
     monkeypatch.setattr(worker_service.executor, "execute_download",
                         lambda received, **kwargs: {"job_id": received["job_id"], "state": "COMPLETED"})
     result = worker_service.run_once("worker-test", path="db.sqlite", allow_private=True)
-    assert calls == [("worker-test", {"direction": "download", "path": "db.sqlite"})]
+    assert calls == [("worker-test", {"path": "db.sqlite"})]
     assert result == {"job_id": "job-1", "state": "COMPLETED", "expired_leases_reconciled": 2}
 
 
-def test_run_once_falls_back_to_upload_queue(monkeypatch):
-    calls = []
+def test_run_once_dispatches_upload_claim(monkeypatch):
     monkeypatch.setattr(worker_service, "revoke_expired_leases", lambda **_kwargs: 0)
-    def claim(_worker, **kwargs):
-        calls.append(kwargs["direction"])
-        return None if kwargs["direction"] == "download" else {"job_id": "upload-1", "direction": "upload"}
-    monkeypatch.setattr(worker_service, "claim_next_job", claim)
+    monkeypatch.setattr(worker_service, "claim_next_job",
+                        lambda *_args, **_kwargs: {"job_id": "upload-1", "direction": "upload"})
     monkeypatch.setattr(worker_service.executor, "execute_upload",
                         lambda received, **_kwargs: {"job_id": received["job_id"], "state": "COMPLETED"})
     result = worker_service.run_once("worker-test")
-    assert calls == ["download", "upload"]
     assert result["job_id"] == "upload-1"
 
 
