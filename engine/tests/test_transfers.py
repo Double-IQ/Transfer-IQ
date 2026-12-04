@@ -6,6 +6,7 @@ import pytest
 from transferiq.database import apply_migrations, connect
 from transferiq.connections import create_connection
 from transferiq.transfers import create_transfer, get_transfer, list_transfers, TransferNotFound
+from transferiq.filesystem import register_root
 
 
 def setup_owner(tmp_path):
@@ -15,10 +16,9 @@ def setup_owner(tmp_path):
     db=connect(path)
     try:
         db.execute("INSERT INTO owners(owner_id,password_hash,created_at,updated_at) VALUES(?,?,?,?)",(owner,"test-hash",now,now))
-        root=str(uuid.uuid4())
-        db.execute("""INSERT INTO filesystem_roots(root_id,owner_id,display_name,engine_path_ref,permissions_json,created_at,updated_at)
-          VALUES(?,?,?,?,?,?,?)""",(root,owner,"Test files","root-ref",'{"read":true,"write":true}',now,now))
-    finally: db.close()
+        root_path = tmp_path / "approved-root"
+    root_path.mkdir()
+    root = register_root(owner, "Test files", root_path, {"list": True, "read": True, "create": True}, path=path)["root_id"]
     profile=create_connection(owner,{"name":"Test server","protocol":"sftp","host":"files.example.test","port":22,"username":"test"},path=path)
     return path,owner,root,profile["id"]
 
