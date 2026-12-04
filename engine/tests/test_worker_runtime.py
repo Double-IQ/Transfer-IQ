@@ -42,3 +42,19 @@ def test_worker_lease_rejects_invalid_configuration(tmp_path):
         worker_runtime.acquire_worker("", path=db_path)
     with pytest.raises(ValueError):
         worker_runtime.acquire_worker("worker-a", path=db_path, ttl_seconds=2)
+
+
+def test_worker_supervisor_starts_and_stops_embedded_worker(tmp_path):
+    from transferiq.worker_supervisor import WorkerSupervisor
+
+    db_path = tmp_path / "supervised.sqlite3"
+    apply_migrations(db_path)
+    supervisor = WorkerSupervisor(worker_id="supervisor-test", path=db_path, poll_interval=0.25)
+    supervisor.start()
+    deadline = time.monotonic() + 2
+    while time.monotonic() < deadline and worker_runtime.worker_status(path=db_path)["state"] != "online":
+        time.sleep(0.01)
+    assert worker_runtime.worker_status(path=db_path)["worker_id"] == "supervisor-test"
+    assert supervisor.running is True
+    assert supervisor.stop(timeout=3) is True
+    assert worker_runtime.worker_status(path=db_path)["state"] == "offline"
