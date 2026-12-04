@@ -28,8 +28,9 @@ The database is stored in the user's application-data directory, or under `TRANS
 - POSIX local filesystem roots with opaque IDs, descriptor-based no-follow traversal, owner scoping and revocation.
 - Safe local staging files and atomic local finalisation with ask, skip, overwrite and rename conflict policies.
 - Durable owner-scoped transfer queue, attempt records, byte progress and fenced worker leases.
-- First-pass remote-to-local download execution with staging, size verification and explicit attention states for conflicts or failures.
-- Standalone queue worker service. It currently claims **download jobs only**:
+- Remote-to-local download execution with local staging, size verification and explicit attention states for conflicts or failures.
+- First-pass local-to-remote SFTP upload execution through unique remote staging files, source-stability checks, and conflict-aware promotion (ask, skip, rename, atomic overwrite where the server supports the POSIX rename extension).
+- Standalone queue worker service. It currently claims download jobs first, then upload jobs when no download is queued:
   ```bash
   PYTHONPATH=engine python -m transferiq.worker_service
   ```
@@ -37,7 +38,7 @@ The database is stored in the user's application-data directory, or under `TRANS
 
 ## Not yet production-ready
 
-- Remote upload staging and safe remote-side promotion are not implemented; upload jobs must not be run by the download worker.
+- Safe remote upload staging/promotion is currently implemented for SFTP. FTP/FTPS uploads are deliberately rejected by the executor until server-specific atomic promotion can be guaranteed; those jobs are parked in NEEDS_ATTENTION rather than overwriting unsafely.
 - Checksum verification, pause/resume/cancel/retry controls and automatic restart reconciliation remain outstanding.
 - The worker service is a separate process and is not automatically supervised by the API application or installed as an operating-system service.
 - Trusted HTTPS loopback provisioning and out-of-band setup-proof delivery remain outstanding.
