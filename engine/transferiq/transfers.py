@@ -37,6 +37,47 @@ def _iso(value):
     return datetime.fromtimestamp(value, timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z") if value else None
 
 
+def _public_staging(row):
+    """Expose only a validated staging locator to its owning account."""
+    if row["state"] != "NEEDS_ATTENTION":
+        return None
+    raw = row["current_staging_identity"] if "current_staging_identity" in row.keys() else None
+    if not raw:
+        return None
+    try:
+        identity = json.loads(raw)
+    except (TypeError, ValueError):
+        return None
+    if not isinstance(identity, dict):
+        return None
+    destination = row["destination_relative_path"]
+    if identity.get("destination_path") != destination:
+        return None
+    if identity.get("kind") == "remote_upload":
+        connection_id = row["destination_connection_id"]
+        staging_path = identity.get("staging_path")
+        if (not connection_id or identity.get("connection_id") != connection_id
+                or not isinstance(staging_path, str) or not staging_path.startswith("/")
+                or ".." in PurePosixPath(staging_path).parts):
+            return None
+        parent = str(PurePosixPath(destination).parent)
+        if str(PurePosixPath(staging_path).parent) != parent:
+            return None
+        if not __import__("re").fullmatch(r"\\.transferiq-[0-9a-f]{32}\\.part", PurePosixPath(staging_path).name):
+            return None
+        return {"kind": "remote", "connection_id": connection_id,
+                "path": staging_path, "destination_path": destination,
+                "inspection_required": True}
+    root_id = row["destination_root_id"]
+    staging_name = identity.get("staging_name")
+    if (not root_id or identity.get("root_id") != root_id
+            or not isinstance(staging_name, str)
+            or not __import__("re").fullmatch(r"\\.transferiq-[0-9a-f]{32}\\.part", staging_name)):
+        return None
+    return {"kind": "local", "root_id": root_id, "path": staging_name,
+            "destination_path": destination, "inspection_required": True}
+
+
 def _public(row):
     keys = set(row.keys())
     def value(name, default=None):
@@ -46,6 +87,7 @@ def _public(row):
     state_reason = row["state_reason"]
     return {
         "id": row["job_id"], "operation": row["operation"], "direction": row["direction"],
+        "staging": _public_staging(row),
         "source": {"kind": row["source_kind"], "root_id": row["source_root_id"],
                    "connection_id": row["source_connection_id"], "path": row["source_relative_path"]},
         "destination": {"kind": row["destination_kind"], "root_id": row["destination_root_id"],
@@ -93,7 +135,8 @@ def list_transfers(owner_id, *, limit=100, path=None):
         rows=db.execute("""SELECT j.*,a.attempt_number AS current_attempt_number,
             a.started_at AS current_started_at,a.ended_at AS current_ended_at,
             a.bytes_confirmed AS current_bytes_confirmed,a.total_bytes AS current_total_bytes,
-            a.failure_code AS current_failure_code,a.failure_detail_redacted AS current_failure_detail
+            a.failure_code AS current_failure_code,a.failure_detail_redacted AS current_failure_detail,
+            a.staging_identity_json AS current_staging_identity
             FROM transfer_jobs j LEFT JOIN transfer_attempts a ON a.attempt_id=j.current_attempt_id
             WHERE j.owner_id=? AND j.deleted_at IS NULL
             ORDER BY j.created_at DESC,j.job_id LIMIT ?""",(owner_id,limit)).fetchall()
