@@ -17,7 +17,8 @@ def transfer_remote_file(profile: dict, credential: dict, local_file: BinaryIO,
                          remote_path: str, direction: str,
                          progress: Progress | None = None, *,
                          known_hosts: str | None = None,
-                         allow_private: bool = False) -> int:
+                         allow_private: bool = False, conflict_policy: str | None = None,
+                         staging_callback: Callable[[str], None] | None = None) -> int:
     if direction not in {"upload", "download"}:
         raise ValueError("Transfer direction must be upload or download")
     remote_path = protocols._safe_path(remote_path)
@@ -52,6 +53,8 @@ def transfer_remote_file(profile: dict, credential: dict, local_file: BinaryIO,
                 return target.address, data_port
             client.makepasv = pinned_makepasv
             if direction == "upload":
+                if conflict_policy is not None:
+                    raise RemoteAtomicityUnsupported("Safe staged promotion is not yet supported for FTP/FTPS")
                 local_file.seek(0)
                 def sent(block):
                     nonlocal transferred
@@ -117,7 +120,14 @@ def transfer_remote_file(profile: dict, credential: dict, local_file: BinaryIO,
         try:
             if direction == "upload":
                 local_file.seek(0)
-                sftp.putfo(local_file, remote_path, callback=report, confirm=True)
+                target_path = remote_path
+                if conflict_policy is not None:
+                    target_path = remote_staging_path(remote_path)
+                    if staging_callback:
+                        staging_callback(target_path)
+                sftp.putfo(local_file, target_path, callback=report, confirm=True)
+                if conflict_policy is not None:
+                    finalise_sftp_upload(sftp, target_path, remote_path, conflict_policy)
             else:
                 sftp.getfo(remote_path, local_file, callback=report)
             return transferred
