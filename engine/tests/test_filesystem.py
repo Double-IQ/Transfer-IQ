@@ -6,7 +6,7 @@ import pytest
 
 from transferiq.database import apply_migrations, connect
 from transferiq.filesystem import (
-    FilesystemAccessError, RootNotFound, disable_root, list_local_directory,
+    FilesystemAccessError, RootNotFound, disable_root, list_local_directory, list_roots,
     open_local_file, register_root,
 )
 
@@ -115,3 +115,22 @@ def test_root_grant_can_be_revoked(tmp_path):
     assert disable_root(owner, root["root_id"], path=db_path) is False
     with pytest.raises(RootNotFound):
         list_local_directory(owner, root["root_id"], path=db_path)
+
+
+@pytest.mark.skipif(os.name != "posix", reason="first secure adapter uses POSIX directory descriptors")
+def test_root_listing_exposes_only_opaque_public_metadata(tmp_path):
+    db_path, owner = owner_db(tmp_path)
+    root_path = tmp_path / "private-documents"
+    root_path.mkdir()
+    root = register_root(
+        owner, "Documents", root_path, {"list": True, "read": True}, path=db_path,
+    )
+    listed = list_roots(owner, path=db_path)
+    assert len(listed) == 1
+    assert listed[0]["id"] == root["root_id"]
+    assert listed[0]["display_name"] == "Documents"
+    assert listed[0]["permissions"] == ["list", "read"]
+    assert listed[0]["enabled"] is True
+    assert listed[0]["availability"] == "available"
+    assert "canonical_path" not in listed[0]
+    assert str(root_path) not in repr(listed)
