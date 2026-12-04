@@ -1,8 +1,9 @@
-"""Fenced first-pass download execution using verified local staging.
+"""Fenced upload/download execution using local and remote staging.
 
-This executor intentionally supports remote-to-local downloads only. Upload
-promotion and restart reconciliation require additional remote-side staging
-primitives and are not advertised as operational yet.
+SFTP uploads and local downloads have guarded finalisation paths. FTP/FTPS
+uploads remain staged and fail closed until a server-specific atomic promotion
+capability can be verified. Unresolved staging identities are retained for
+owner inspection; they are never automatically promoted or deleted.
 """
 from __future__ import annotations
 
