@@ -30,19 +30,21 @@ Implemented and tested:
 - SFTP upload promotion: ordinary rename for an absent destination, explicit conflict handling, and atomic POSIX rename for overwrite only when the server advertises support.
 - A standalone worker service that polls the durable queue and runs both supported download and upload execution paths. It is separately launched; API-managed process supervision is not implemented.
 - Transfer queue read models expose attempt number, state, byte progress, completion and safe error/conflict details.
+- Unresolved transfers expose a validated, owner-scoped staging-file locator in the API; the queue UI labels it for inspection. No automatic stage promotion or deletion is performed.
+- Worker shutdown responds to SIGINT/SIGTERM and stops polling cleanly between jobs; a currently executing transfer remains lease-fenced and is reconciled conservatively if interrupted.
 
-The latest verified GitHub Actions run completed successfully: **71 tests passed**, with one non-blocking warning.
+The latest verified GitHub Actions run completed successfully: **75 tests passed**, with one non-blocking warning.
 
 **Important implementation boundaries — not yet a finished transfer product:**
 - FTP/FTPS uploads are now streamed to unique hidden remote staging files, but promotion is deliberately blocked. Standard FTP RNFR/RNTO does not guarantee safe no-replace semantics across servers; the engine retains the staging file and marks the job for attention rather than risking replacement of an existing destination. A verified server-specific promotion adapter is still required.
 - The worker loop is implemented as a separately launched process, but installation, startup-on-boot, supervision, graceful deployment upgrades and operational health integration remain outstanding.
-- Checksum verification, robust pause/resume/cancel/retry, complete restart reconciliation and remote staging cleanup are not yet implemented.
+- Checksum verification, robust pause/resume/cancel/retry, complete restart reconciliation and safe, user-directed staging cleanup are not yet implemented. Staging locators are currently read-only inspection metadata.
 - The trusted native OS folder-picker and first-run local pairing flow are not integrated. Root registration currently exists as an internal trusted provisioning helper; the API does not accept arbitrary absolute paths from the browser.
 - The secure local filesystem adapter currently targets POSIX directory-descriptor semantics. Windows and macOS-specific adapters and real-device validation remain outstanding.
 - Protected engine APIs require HTTPS. Local HTTPS certificate provisioning/trust and the polished first-run setup flow remain unresolved, so the app should not yet be treated as ready for normal end-user operation.
 - Automated tests use controlled/fake protocol peers. Real FTP, FTPS and SFTP server interoperability, cross-platform end-to-end validation and release packaging remain outstanding.
 
-Next implementation priorities are FTP/FTPS server-specific safe promotion, remote staging reconciliation, worker lifecycle/supervision, trusted local folder selection/pairing, cross-platform filesystem adapters, HTTPS provisioning, and real-server end-to-end validation. Keep transfer capability reporting disabled until those paths are genuinely operational.
+Next implementation priorities are FTP/FTPS server-specific safe promotion, user-directed staging inspection/cleanup, worker lifecycle/supervision, trusted local folder selection/pairing, cross-platform filesystem adapters, HTTPS provisioning, and real-server end-to-end validation. Keep transfer capability reporting disabled until those paths are genuinely operational.
 
 # 1. Product vision and scope
 
