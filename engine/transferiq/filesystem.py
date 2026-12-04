@@ -427,7 +427,7 @@ def finalise_staging_file(owner_id: str, root_id: str, destination_path: str,
 def discard_staging_file(owner_id: str, root_id: str, destination_path: str,
                          staging_name: str, *, path=None) -> bool:
     """Remove only the named private staging file beneath its approved root."""
-    if not isinstance(staging_name, str) or not staging_name.startswith(".transferiq-") or not staging_name.endswith(".part") or "/" in staging_name or "\\" in staging_name:
+    if not isinstance(staging_name, str) or not re.fullmatch(r"\.transferiq-[0-9a-f]{32}\.part", staging_name):
         raise ValueError("Invalid staging file reference")
     parts = _segments(destination_path)
     record = _root_record(owner_id, root_id, "create", path)
