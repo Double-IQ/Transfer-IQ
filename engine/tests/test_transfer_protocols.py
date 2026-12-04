@@ -115,3 +115,41 @@ def test_remote_staging_path_is_unique_sibling_and_safe():
     assert first != second
     with pytest.raises(ValueError):
         transfer_protocols.remote_staging_path("/incoming/../report.csv")
+
+
+def test_sftp_upload_uses_remote_stage_then_promotes(monkeypatch):
+    import sys
+    class TransferSFTP(FakeSFTP):
+        def putfo(self, stream, destination, callback=None, confirm=True):
+            payload = stream.read()
+            self.files.add(destination)
+            if callback:
+                callback(len(payload), len(payload))
+    sftp = TransferSFTP(set())
+    class FakeSSH:
+        def set_missing_host_key_policy(self, _policy): pass
+        def load_system_host_keys(self): pass
+        def connect(self, **_kwargs): pass
+        def open_sftp(self): return sftp
+        def close(self): pass
+    fake_paramiko = SimpleNamespace(SSHClient=FakeSSH, RejectPolicy=lambda: object())
+    monkeypatch.setitem(sys.modules, "paramiko", fake_paramiko)
+    monkeypatch.setattr(transfer_protocols.protocols, "resolve_target",
+                        lambda *a, **k: SimpleNamespace(hostname="files.example.test", address="8.8.8.8", port=22))
+    class FakeSocket:
+        def close(self): pass
+    monkeypatch.setattr(transfer_protocols.protocols, "_open_pinned_socket", lambda *_a: FakeSocket())
+    staged = []
+    finalised = []
+    profile = {"protocol": "sftp", "host": "files.example.test", "port": 22,
+               "username": "user", "options": {}}
+    total = transfer_protocols.transfer_remote_file(
+        profile, {"method": "password", "password": "secret"}, io.BytesIO(b"payload"),
+        "/incoming/report.bin", "upload", conflict_policy="ask",
+        staging_callback=staged.append, finalisation_callback=finalised.append,
+    )
+    assert total == 7
+    assert len(staged) == 1 and staged[0].startswith("/incoming/.transferiq-")
+    assert finalised == [{"action": "created", "destination_path": "/incoming/report.bin"}]
+    assert "/incoming/report.bin" in sftp.files
+    assert staged[0] not in sftp.files
