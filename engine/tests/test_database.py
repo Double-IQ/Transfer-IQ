@@ -1,5 +1,6 @@
 from pathlib import Path
 import sqlite3
+import time
 
 import pytest
 
@@ -59,10 +60,16 @@ def test_engine_startup_initializes_private_database(tmp_path, monkeypatch):
     from fastapi.testclient import TestClient
     from transferiq.app import app
 
+    from transferiq.worker_runtime import worker_status
     with TestClient(app) as client:
+        deadline = time.monotonic() + 2
+        while time.monotonic() < deadline and worker_status()["state"] != "online":
+            time.sleep(0.01)
         response = client.get("/api/health")
         assert response.status_code == 200
         assert response.json()["persistence"] == "ready"
+        assert response.json()["worker"]["state"] == "online"
+    assert worker_status()["state"] == "offline"
     db_path = tmp_path / "private-data" / "transferiq.sqlite3"
     assert db_path.is_file()
     assert db_path.stat().st_mode & 0o777 == 0o600
