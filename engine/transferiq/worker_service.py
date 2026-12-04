@@ -24,9 +24,13 @@ def run_once(worker_id: str, *, path=None, allow_private: bool = False) -> dict 
     """Reconcile expired leases, then execute at most one supported download."""
     revoked = revoke_expired_leases(path=path)
     claim = claim_next_job(worker_id, direction="download", path=path)
+    execute = executor.execute_download
+    if claim is None:
+        claim = claim_next_job(worker_id, direction="upload", path=path)
+        execute = executor.execute_upload
     if claim is None:
         return {"state": "IDLE", "expired_leases_reconciled": revoked}
-    result = executor.execute_download(claim, path=path, allow_private=allow_private)
+    result = execute(claim, path=path, allow_private=allow_private)
     result["expired_leases_reconciled"] = revoked
     return result
 
