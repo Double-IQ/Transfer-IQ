@@ -5,7 +5,7 @@ import uuid
 from transferiq.database import apply_migrations, connect
 from transferiq.connections import create_connection
 from transferiq.filesystem import register_root, discard_staging_file
-from transferiq.transfers import create_transfer
+from transferiq.transfers import create_transfer, get_transfer
 from transferiq.worker import claim_next_job
 from transferiq import executor
 
@@ -70,6 +70,10 @@ def test_executor_downloads_to_staging_and_atomically_completes(tmp_path, monkey
     result = executor.execute_download(claim, path=db_path)
     assert result["state"] == "COMPLETED"
     assert result["bytes_transferred"] == len(b"remote report contents")
+    public_job = get_transfer(owner, job_id, path=db_path)
+    assert public_job["attempt_number"] == 1
+    assert public_job["bytes_confirmed"] == len(b"remote report contents")
+    assert public_job["state"] == "COMPLETED"
     assert (root_path / "report.txt").read_bytes() == b"remote report contents"
     db = connect(db_path)
     try:
