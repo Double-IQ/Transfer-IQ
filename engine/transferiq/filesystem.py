@@ -311,3 +311,137 @@ def list_roots(owner_id: str, *, path=None) -> list[dict]:
         ]
     finally:
         db.close()
+
+
+class LocalConflictError(FilesystemAccessError):
+    pass
+
+
+def create_staging_file(owner_id: str, root_id: str, destination_path: str, *,
+                        path=None) -> tuple[str, object]:
+    """Create a private temporary file beside its eventual destination.
+
+    The caller streams bytes into the returned binary file object, flushes and
+    closes it, then calls finalise_staging_file. Intermediate directories must
+    already exist; no parent directory is implicitly created.
+    """
+    parts = _segments(destination_path)
+    record = _root_record(owner_id, root_id, "create", path)
+    if json.loads(record["permissions_json"]).get("rename") is not True:
+        raise FilesystemAccessError("Local root does not grant finalisation")
+    root_fd = _open_registered_root(record)
+    parent_fd = None
+    try:
+        parent_fd, _destination_name = _open_parent(root_fd, parts)
+        staging_name = ".transferiq-" + uuid.uuid4().hex + ".part"
+        fd = os.open(
+            staging_name,
+            os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC,
+            0o600,
+            dir_fd=parent_fd,
+        )
+        return staging_name, os.fdopen(fd, "wb")
+    except OSError as exc:
+        raise FilesystemAccessError("Unable to create a safe staging file") from exc
+    finally:
+        if parent_fd is not None:
+            os.close(parent_fd)
+        os.close(root_fd)
+
+
+def finalise_staging_file(owner_id: str, root_id: str, destination_path: str,
+                          staging_name: str, conflict_policy: str, *, path=None) -> dict:
+    """Atomically promote a verified same-directory staging file."""
+    if conflict_policy not in {"ask", "skip", "overwrite", "rename"}:
+        raise ValueError("Invalid conflict policy")
+    if not isinstance(staging_name, str) or not staging_name.startswith(".transferiq-") or not staging_name.endswith(".part") or "/" in staging_name or "\\" in staging_name:
+        raise ValueError("Invalid staging file reference")
+    parts = _segments(destination_path)
+    record = _root_record(owner_id, root_id, "rename", path)
+    root_fd = _open_registered_root(record)
+    parent_fd = None
+    try:
+        parent_fd, destination_name = _open_parent(root_fd, parts)
+        stage_fd = os.open(
+            staging_name, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC,
+            dir_fd=parent_fd,
+        )
+        try:
+            stage_info = os.fstat(stage_fd)
+            if not stat.S_ISREG(stage_info.st_mode):
+                raise FilesystemAccessError("Staging object is not a regular file")
+            os.fsync(stage_fd)
+        finally:
+            os.close(stage_fd)
+
+        target_name = destination_name
+        exists = True
+        try:
+            target_info = os.stat(target_name, dir_fd=parent_fd, follow_symlinks=False)
+            if stat.S_ISDIR(target_info.st_mode):
+                raise LocalConflictError("Destination is a directory")
+        except FileNotFoundError:
+            exists = False
+
+        if exists and conflict_policy == "ask":
+            raise LocalConflictError("Destination already exists; user resolution is required")
+        if exists and conflict_policy == "skip":
+            os.unlink(staging_name, dir_fd=parent_fd)
+            return {"status": "skipped", "destination_name": target_name, "size_bytes": stage_info.st_size}
+        if exists and conflict_policy == "rename":
+            original = PurePosixPath(destination_name)
+            stem, suffix = original.stem, original.suffix
+            for index in range(1, 10000):
+                candidate = f"{stem} ({index}){suffix}"
+                try:
+                    os.link(staging_name, candidate, src_dir_fd=parent_fd,
+                            dst_dir_fd=parent_fd, follow_symlinks=False)
+                    os.unlink(staging_name, dir_fd=parent_fd)
+                    target_name = candidate
+                    return {"status": "completed", "destination_name": target_name,
+                            "size_bytes": stage_info.st_size}
+                except FileExistsError:
+                    continue
+            raise LocalConflictError("Unable to find an unused destination name")
+        if conflict_policy == "overwrite" and exists:
+            os.replace(staging_name, target_name, src_dir_fd=parent_fd, dst_dir_fd=parent_fd)
+        else:
+            try:
+                os.link(staging_name, target_name, src_dir_fd=parent_fd,
+                        dst_dir_fd=parent_fd, follow_symlinks=False)
+            except FileExistsError as exc:
+                raise LocalConflictError("Destination appeared during finalisation") from exc
+            os.unlink(staging_name, dir_fd=parent_fd)
+        os.fsync(parent_fd)
+        return {"status": "completed", "destination_name": target_name,
+                "size_bytes": stage_info.st_size}
+    except OSError as exc:
+        raise FilesystemAccessError("Unable to finalise the local staging file safely") from exc
+    finally:
+        if parent_fd is not None:
+            os.close(parent_fd)
+        os.close(root_fd)
+
+
+def discard_staging_file(owner_id: str, root_id: str, destination_path: str,
+                         staging_name: str, *, path=None) -> bool:
+    """Remove only the named private staging file beneath its approved root."""
+    if not isinstance(staging_name, str) or not staging_name.startswith(".transferiq-") or not staging_name.endswith(".part") or "/" in staging_name or "\\" in staging_name:
+        raise ValueError("Invalid staging file reference")
+    parts = _segments(destination_path)
+    record = _root_record(owner_id, root_id, "create", path)
+    root_fd = _open_registered_root(record)
+    parent_fd = None
+    try:
+        parent_fd, _destination_name = _open_parent(root_fd, parts)
+        try:
+            os.unlink(staging_name, dir_fd=parent_fd)
+            return True
+        except FileNotFoundError:
+            return False
+    except OSError as exc:
+        raise FilesystemAccessError("Unable to remove the local staging file safely") from exc
+    finally:
+        if parent_fd is not None:
+            os.close(parent_fd)
+        os.close(root_fd)
