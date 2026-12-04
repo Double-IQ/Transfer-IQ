@@ -28,7 +28,7 @@ Implemented and tested:
 - A remote-to-local download executor with staged writes, byte progress, size verification and safe local finalisation.
 - A local-to-remote upload executor with source-file stability checks, staged remote writes, progress and persisted remote staging/finalisation metadata.
 - SFTP upload promotion: ordinary rename for an absent destination, explicit conflict handling, and atomic POSIX rename for overwrite only when the server advertises support.
-- A standalone worker service that polls the durable queue and runs both supported download and upload execution paths. It is separately launched; API-managed process supervision is not implemented.
+- A standalone worker service that polls the durable queue and runs both supported download and upload execution paths. A renewable singleton database lease prevents duplicate worker processes from competing for the same data directory; the engine health endpoint reports worker liveness and its last heartbeat. It is still separately launched; API-managed process supervision and automatic startup remain outstanding.
 - Transfer queue read models expose attempt number, state, byte progress, completion and safe error/conflict details.
 - Unresolved transfers expose a validated, owner-scoped staging-file locator in the API; the queue UI labels it for inspection. No automatic stage promotion or deletion is performed.
 - Worker shutdown responds to SIGINT/SIGTERM and stops polling cleanly between jobs; a currently executing transfer remains lease-fenced and is reconciled conservatively if interrupted.
