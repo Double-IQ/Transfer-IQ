@@ -120,6 +120,7 @@ def test_remote_staging_path_is_unique_sibling_and_safe():
 def test_sftp_upload_uses_remote_stage_then_promotes(monkeypatch):
     import sys
     class TransferSFTP(FakeSFTP):
+        def close(self): pass
         def putfo(self, stream, destination, callback=None, confirm=True):
             payload = stream.read()
             self.files.add(destination)
