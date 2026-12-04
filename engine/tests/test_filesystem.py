@@ -1,0 +1,103 @@
+import os
+import time
+import uuid
+
+import pytest
+
+from transferiq.database import apply_migrations, connect
+from transferiq.filesystem import (
+    FilesystemAccessError, RootNotFound, list_local_directory,
+    open_local_file, register_root,
+)
+
+
+def owner_db(tmp_path):
+    db_path = tmp_path / "filesystem.sqlite3"
+    apply_migrations(db_path)
+    owner = str(uuid.uuid4())
+    now = int(time.time())
+    db = connect(db_path)
+    try:
+        db.execute(
+            "INSERT INTO owners(owner_id,password_hash,created_at,updated_at) VALUES(?,?,?,?)",
+            (owner, "test-hash", now, now),
+        )
+    finally:
+        db.close()
+    return db_path, owner
+
+
+@pytest.mark.skipif(os.name != "posix", reason="first secure adapter uses POSIX directory descriptors")
+def test_register_root_lists_and_reads_only_inside_approved_root(tmp_path):
+    db_path, owner = owner_db(tmp_path)
+    root_path = tmp_path / "allowed"
+    root_path.mkdir()
+    (root_path / "reports").mkdir()
+    (root_path / "reports" / "monthly.csv").write_text("month,total\nDec,42\n")
+    root = register_root(
+        owner, "Reports", root_path, {"list": True, "read": True},
+        path=db_path,
+    )
+    assert set(root) == {"root_id", "display_name", "permissions", "created_at"}
+    entries = list_local_directory(owner, root["root_id"], path=db_path)
+    assert [item["name"] for item in entries] == ["reports"]
+    with open_local_file(owner, root["root_id"], "reports/monthly.csv", path=db_path) as stream:
+        assert stream.read().startswith(b"month,total")
+    with pytest.raises(FilesystemAccessError, match="does not grant"):
+        open_local_file(owner, root["root_id"], "reports/monthly.csv", access="write_new", path=db_path)
+    with pytest.raises(RootNotFound):
+        list_local_directory("different-owner", root["root_id"], path=db_path)
+
+
+@pytest.mark.skipif(os.name != "posix", reason="first secure adapter uses POSIX directory descriptors")
+def test_rejects_traversal_symlinks_and_non_regular_files(tmp_path):
+    db_path, owner = owner_db(tmp_path)
+    root_path = tmp_path / "allowed"
+    root_path.mkdir()
+    outside = tmp_path / "outside.txt"
+    outside.write_text("secret")
+    (root_path / "escape").symlink_to(outside)
+    (root_path / "folder-link").symlink_to(tmp_path, target_is_directory=True)
+    root = register_root(
+        owner, "Safe", root_path, {"list": True, "read": True, "write": True},
+        path=db_path,
+    )
+    with pytest.raises(ValueError, match="unsafe"):
+        open_local_file(owner, root["root_id"], "../outside.txt", path=db_path)
+    with pytest.raises(FilesystemAccessError):
+        open_local_file(owner, root["root_id"], "escape", path=db_path)
+    with pytest.raises(OSError):
+        list_local_directory(owner, root["root_id"], "folder-link", path=db_path)
+    entries = list_local_directory(owner, root["root_id"], path=db_path)
+    assert next(item for item in entries if item["name"] == "escape")["kind"] == "other"
+
+
+@pytest.mark.skipif(os.name != "posix", reason="first secure adapter uses POSIX directory descriptors")
+def test_write_new_is_exclusive_and_root_replacement_is_detected(tmp_path):
+    db_path, owner = owner_db(tmp_path)
+    root_path = tmp_path / "allowed"
+    root_path.mkdir()
+    root = register_root(
+        owner, "Writable", root_path, {"list": True, "write": True},
+        path=db_path,
+    )
+    with open_local_file(owner, root["root_id"], "new.bin", access="write_new", path=db_path) as stream:
+        stream.write(b"new data")
+    with pytest.raises(FilesystemAccessError):
+        open_local_file(owner, root["root_id"], "new.bin", access="write_new", path=db_path)
+    renamed = tmp_path / "old-root"
+    root_path.rename(renamed)
+    root_path.mkdir()
+    with pytest.raises(RootNotFound, match="replaced"):
+        open_local_file(owner, root["root_id"], "another.bin", access="write_new", path=db_path)
+
+
+@pytest.mark.skipif(os.name != "posix", reason="first secure adapter uses POSIX directory descriptors")
+def test_registration_requires_existing_absolute_directory_and_valid_permissions(tmp_path):
+    db_path, owner = owner_db(tmp_path)
+    with pytest.raises(ValueError, match="absolute"):
+        register_root(owner, "Relative", "relative/path", {"read": True}, path=db_path)
+    with pytest.raises(ValueError, match="directory"):
+        register_root(owner, "File", tmp_path / "file.txt", {"read": True}, path=db_path)
+    with pytest.raises(ValueError, match="permissions"):
+        register_root(owner, "Bad permissions", tmp_path, {"read": "yes"}, path=db_path)
