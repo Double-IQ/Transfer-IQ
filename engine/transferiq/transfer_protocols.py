@@ -18,7 +18,8 @@ def transfer_remote_file(profile: dict, credential: dict, local_file: BinaryIO,
                          progress: Progress | None = None, *,
                          known_hosts: str | None = None,
                          allow_private: bool = False, conflict_policy: str | None = None,
-                         staging_callback: Callable[[str], None] | None = None) -> int:
+                         staging_callback: Callable[[str], None] | None = None,
+                         finalisation_callback: Callable[[dict], None] | None = None) -> int:
     if direction not in {"upload", "download"}:
         raise ValueError("Transfer direction must be upload or download")
     remote_path = protocols._safe_path(remote_path)
@@ -127,7 +128,9 @@ def transfer_remote_file(profile: dict, credential: dict, local_file: BinaryIO,
                         staging_callback(target_path)
                 sftp.putfo(local_file, target_path, callback=report, confirm=True)
                 if conflict_policy is not None:
-                    finalise_sftp_upload(sftp, target_path, remote_path, conflict_policy)
+                    finalised = finalise_sftp_upload(sftp, target_path, remote_path, conflict_policy)
+                    if finalisation_callback:
+                        finalisation_callback(finalised)
             else:
                 sftp.getfo(remote_path, local_file, callback=report)
             return transferred
