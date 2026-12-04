@@ -1,8 +1,8 @@
-"""Standalone download worker loop for the TransferIQ engine.
+"""Standalone transfer worker loop for the TransferIQ engine.
 
 Run with `python -m transferiq.worker_service` from the engine environment.
-This service deliberately claims downloads only until upload staging and
-promotion are implemented and tested end to end.
+The loop claims and executes both downloads and uploads. FTP/FTPS uploads
+remain safely staged but require a supported atomic promotion adapter.
 """
 from __future__ import annotations
 
@@ -56,7 +56,7 @@ def run_forever(worker_id: str, *, stop_event: threading.Event | None = None,
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="TransferIQ download queue worker")
+    parser = argparse.ArgumentParser(description="TransferIQ upload/download queue worker")
     parser.add_argument("--worker-id", default=f"download-worker-{os.getpid()}")
     parser.add_argument("--poll-interval", type=float, default=2.0)
     args = parser.parse_args()
