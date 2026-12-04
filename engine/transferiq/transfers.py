@@ -7,6 +7,7 @@ from __future__ import annotations
 import json
 import time
 import uuid
+from datetime import datetime, timezone
 from pathlib import PurePosixPath
 from .database import connect
 
@@ -32,14 +33,37 @@ def _endpoint(value, expected, owner_id, db):
     if row is None: raise ValueError("Transfer endpoint is unavailable or not owned by this account")
     return value
 
+def _iso(value):
+    return datetime.fromtimestamp(value, timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z") if value else None
+
+
 def _public(row):
-    return {"id":row["job_id"],"operation":row["operation"],"direction":row["direction"],
-      "source":{"kind":row["source_kind"],"root_id":row["source_root_id"],"connection_id":row["source_connection_id"],"path":row["source_relative_path"]},
-      "destination":{"kind":row["destination_kind"],"root_id":row["destination_root_id"],"connection_id":row["destination_connection_id"],"path":row["destination_relative_path"]},
-      "state":row["state"],"state_version":row["state_version"],"attempt_number":0,
-      "created_at":row["created_at"],"updated_at":row["updated_at"],"bytes_confirmed":0,
-      "total_bytes":None,"capabilities_used":[],"verification":{"mode":row["verification_policy"]},
-      "conflict_policy":row["conflict_policy"],"state_reason":row["state_reason"]}
+    keys = set(row.keys())
+    def value(name, default=None):
+        return row[name] if name in keys and row[name] is not None else default
+    failure_code = value("current_failure_code")
+    failure_detail = value("current_failure_detail")
+    state_reason = row["state_reason"]
+    return {
+        "id": row["job_id"], "operation": row["operation"], "direction": row["direction"],
+        "source": {"kind": row["source_kind"], "root_id": row["source_root_id"],
+                   "connection_id": row["source_connection_id"], "path": row["source_relative_path"]},
+        "destination": {"kind": row["destination_kind"], "root_id": row["destination_root_id"],
+                        "connection_id": row["destination_connection_id"], "path": row["destination_relative_path"]},
+        "state": row["state"], "state_version": row["state_version"],
+        "attempt_number": value("current_attempt_number", 0),
+        "created_at": _iso(row["created_at"]), "updated_at": _iso(row["updated_at"]),
+        "started_at": _iso(value("current_started_at")),
+        "finished_at": _iso(value("current_ended_at") or row["completed_at"]),
+        "bytes_confirmed": value("current_bytes_confirmed", 0),
+        "total_bytes": value("current_total_bytes"),
+        "bytes_per_second": None, "eta_seconds": None,
+        "capabilities_used": [],
+        "verification": {"mode": row["verification_policy"]},
+        "conflict": {"reason": state_reason} if row["state"] == "NEEDS_ATTENTION" and failure_code == "LOCAL_CONFLICT" else None,
+        "error": {"code": failure_code, "message": failure_detail} if failure_code else None,
+        "conflict_policy": row["conflict_policy"], "state_reason": state_reason,
+    }
 
 def create_transfer(owner_id, payload, *, path=None):
     if not isinstance(payload,dict) or set(payload)!={"operation","direction","source","destination","conflict_policy","verification"}:
@@ -66,14 +90,25 @@ def list_transfers(owner_id, *, limit=100, path=None):
     if not isinstance(limit,int) or not 1<=limit<=200: raise ValueError("Invalid transfer page limit")
     db=connect(path)
     try:
-        rows=db.execute("SELECT * FROM transfer_jobs WHERE owner_id=? AND deleted_at IS NULL ORDER BY created_at DESC,job_id LIMIT ?",(owner_id,limit)).fetchall()
+        rows=db.execute("""SELECT j.*,a.attempt_number AS current_attempt_number,
+            a.started_at AS current_started_at,a.ended_at AS current_ended_at,
+            a.bytes_confirmed AS current_bytes_confirmed,a.total_bytes AS current_total_bytes,
+            a.failure_code AS current_failure_code,a.failure_detail_redacted AS current_failure_detail
+            FROM transfer_jobs j LEFT JOIN transfer_attempts a ON a.attempt_id=j.current_attempt_id
+            WHERE j.owner_id=? AND j.deleted_at IS NULL
+            ORDER BY j.created_at DESC,j.job_id LIMIT ?""",(owner_id,limit)).fetchall()
         return [_public(row) for row in rows]
     finally: db.close()
 
 def get_transfer(owner_id, job_id, *, path=None):
     db=connect(path)
     try:
-        row=db.execute("SELECT * FROM transfer_jobs WHERE owner_id=? AND job_id=? AND deleted_at IS NULL",(owner_id,job_id)).fetchone()
+        row=db.execute("""SELECT j.*,a.attempt_number AS current_attempt_number,
+            a.started_at AS current_started_at,a.ended_at AS current_ended_at,
+            a.bytes_confirmed AS current_bytes_confirmed,a.total_bytes AS current_total_bytes,
+            a.failure_code AS current_failure_code,a.failure_detail_redacted AS current_failure_detail
+            FROM transfer_jobs j LEFT JOIN transfer_attempts a ON a.attempt_id=j.current_attempt_id
+            WHERE j.owner_id=? AND j.job_id=? AND j.deleted_at IS NULL""",(owner_id,job_id)).fetchone()
         if row is None: raise TransferNotFound(job_id)
         return _public(row)
     finally: db.close()
