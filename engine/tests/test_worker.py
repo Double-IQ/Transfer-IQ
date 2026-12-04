@@ -1,0 +1,96 @@
+import time
+import uuid
+
+import pytest
+
+from transferiq.database import apply_migrations, connect
+from transferiq.connections import create_connection
+from transferiq.transfers import create_transfer
+from transferiq.worker import claim_next_job, heartbeat, revoke_expired_leases, LeaseError
+
+
+def setup_job(tmp_path):
+    path = tmp_path / "worker.sqlite3"
+    apply_migrations(path)
+    owner = str(uuid.uuid4())
+    root = str(uuid.uuid4())
+    now = int(time.time())
+    db = connect(path)
+    try:
+        db.execute(
+            "INSERT INTO owners(owner_id,password_hash,created_at,updated_at) VALUES(?,?,?,?)",
+            (owner, "test-hash", now, now),
+        )
+        db.execute(
+            """INSERT INTO filesystem_roots
+               (root_id,owner_id,display_name,engine_path_ref,permissions_json,created_at,updated_at)
+               VALUES(?,?,?,?,?,?,?)""",
+            (root, owner, "Test files", "root-ref", '{"read":true,"write":true}', now, now),
+        )
+    finally:
+        db.close()
+    profile = create_connection(owner, {
+        "name": "Test server", "protocol": "sftp", "host": "files.example.test",
+        "port": 22, "username": "test",
+    }, path=path)
+    job = create_transfer(owner, {
+        "operation": "copy", "direction": "upload",
+        "source": {"kind": "local", "root_id": root, "path": "reports/monthly.csv"},
+        "destination": {"kind": "remote", "connection_id": profile["id"], "path": "/incoming/monthly.csv"},
+        "conflict_policy": "ask", "verification": {"mode": "size"},
+    }, path=path)
+    return path, job["id"]
+
+
+def test_claim_is_atomic_and_returns_one_time_lease_token(tmp_path):
+    path, job_id = setup_job(tmp_path)
+    claim = claim_next_job("worker-a", path=path, now=1000)
+    assert claim["job_id"] == job_id
+    assert claim["attempt_number"] == 1
+    assert claim["lease_token"]
+    assert claim_next_job("worker-b", path=path, now=1000) is None
+    db = connect(path)
+    try:
+        lease = db.execute("SELECT token_hash FROM worker_leases WHERE lease_id=?", (claim["lease_id"],)).fetchone()
+        assert lease["token_hash"] != claim["lease_token"]
+        assert db.execute("SELECT state FROM transfer_jobs WHERE job_id=?", (job_id,)).fetchone()["state"] == "VALIDATING"
+    finally:
+        db.close()
+
+
+def test_heartbeat_requires_live_fencing_token(tmp_path):
+    path, _ = setup_job(tmp_path)
+    claim = claim_next_job("worker-a", path=path, now=1000)
+    assert heartbeat(claim["lease_id"], claim["lease_token"], path=path, now=1010) == 1070
+    with pytest.raises(LeaseError):
+        heartbeat(claim["lease_id"], "wrong-token", path=path, now=1011)
+    with pytest.raises(LeaseError):
+        heartbeat(claim["lease_id"], claim["lease_token"], path=path, now=1070)
+
+
+def test_expired_lease_is_revoked_and_job_requires_reconciliation(tmp_path):
+    path, job_id = setup_job(tmp_path)
+    claim = claim_next_job("worker-a", lease_seconds=15, path=path, now=1000)
+    assert revoke_expired_leases(path=path, now=1015) == 1
+    with pytest.raises(LeaseError):
+        heartbeat(claim["lease_id"], claim["lease_token"], path=path, now=1016)
+    db = connect(path)
+    try:
+        job = db.execute("SELECT state,state_reason FROM transfer_jobs WHERE job_id=?", (job_id,)).fetchone()
+        attempt = db.execute("SELECT state,failure_code FROM transfer_attempts WHERE attempt_id=?", (claim["attempt_id"],)).fetchone()
+        lease = db.execute("SELECT revoked_at FROM worker_leases WHERE lease_id=?", (claim["lease_id"],)).fetchone()
+        assert job["state"] == "NEEDS_ATTENTION"
+        assert "reconcile" in job["state_reason"]
+        assert attempt["state"] == "NEEDS_ATTENTION"
+        assert attempt["failure_code"] == "WORKER_LEASE_EXPIRED"
+        assert lease["revoked_at"] == 1015
+    finally:
+        db.close()
+
+
+def test_claim_rejects_invalid_worker_and_lease_duration(tmp_path):
+    path, _ = setup_job(tmp_path)
+    with pytest.raises(ValueError):
+        claim_next_job("../worker", path=path)
+    with pytest.raises(ValueError):
+        claim_next_job("worker", lease_seconds=5, path=path)
