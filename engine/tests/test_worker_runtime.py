@@ -26,7 +26,7 @@ def test_worker_lease_rejects_wrong_token_and_can_replace_expired_lease(tmp_path
     assert worker_runtime.release_worker("not-the-token", path=db_path) is False
     db = connect(db_path)
     try:
-        db.execute("UPDATE worker_process_lease SET heartbeat_at=?,expires_at=? WHERE singleton_id=1", (int(time.time()) - 2, int(time.time()) - 1))
+        db.execute("UPDATE worker_process_lease SET acquired_at=?,heartbeat_at=?,expires_at=? WHERE singleton_id=1", (int(time.time()) - 3, int(time.time()) - 2, int(time.time()) - 1))
     finally:
         db.close()
     replacement = worker_runtime.acquire_worker("worker-b", path=db_path)
