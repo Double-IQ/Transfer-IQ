@@ -244,3 +244,133 @@ def execute_download(claim: dict, *, path=None, allow_private: bool = False) -> 
             pass
         return {"job_id": claim.get("job_id"), "state": "NEEDS_ATTENTION",
                 "reason": reason, "staging_name": staging_name}
+
+
+def _save_remote_stage_identity(claim: dict, staging_path: str, *, path=None) -> None:
+    now = int(time.time())
+    identity = {
+        "kind": "remote_upload",
+        "connection_id": claim["destination_connection_id"],
+        "destination_path": claim["destination_path"],
+        "staging_path": staging_path,
+    }
+    db = connect(path)
+    try:
+        db.execute("BEGIN IMMEDIATE")
+        _fenced_row(db, claim, now)
+        db.execute(
+            "UPDATE transfer_attempts SET staging_identity_json=? WHERE attempt_id=? AND ended_at IS NULL",
+            (json.dumps(identity, separators=(",", ":"), sort_keys=True), claim["attempt_id"]),
+        )
+        db.commit()
+    except Exception:
+        if db.in_transaction:
+            db.rollback()
+        raise
+    finally:
+        db.close()
+
+
+def execute_upload(claim: dict, *, path=None, allow_private: bool = False) -> dict:
+    """Execute an SFTP local-to-remote upload through a unique remote staging file.
+
+    FTP/FTPS promotion remains disabled until safe server-specific atomic rename
+    behavior can be guaranteed. A partial remote stage is recorded for recovery.
+    """
+    if claim.get("direction") != "upload" or claim.get("source_kind") != "local" or claim.get("destination_kind") != "remote":
+        raise ValueError("This executor currently supports uploads only")
+    stream = None
+    transferred = 0
+    finalisation = None
+    try:
+        if claim.get("verification_mode", "size") == "checksum":
+            raise ExecutionError("Checksum verification is not yet supported by the remote protocol adapters")
+        heartbeat(claim["lease_id"], claim["lease_token"], path=path)
+        db = connect(path)
+        try:
+            row = db.execute(
+                """SELECT credential_ref FROM connection_profiles
+                   WHERE owner_id=? AND connection_id=? AND deleted_at IS NULL""",
+                (claim["owner_id"], claim["destination_connection_id"]),
+            ).fetchone()
+        finally:
+            db.close()
+        if row is None or not row["credential_ref"]:
+            raise ExecutionError("Connection credential is unavailable")
+        profile = connections.get_connection(
+            claim["owner_id"], claim["destination_connection_id"], path=path
+        )
+        credential = vault.get_credential(
+            claim["owner_id"], claim["destination_connection_id"], row["credential_ref"]
+        )
+        _phase(claim, "CONNECTING", path=path)
+        stream = filesystem.open_local_file(
+            claim["owner_id"], claim["source_root_id"], claim["source_path"],
+            access="read", path=path,
+        )
+        import os
+        before = os.fstat(stream.fileno())
+        _phase(claim, "TRANSFERRING", path=path)
+        last_heartbeat = time.monotonic()
+
+        def on_progress(count: int):
+            nonlocal last_heartbeat, transferred
+            transferred = count
+            _progress(claim, count, path=path)
+            if time.monotonic() - last_heartbeat >= 15:
+                heartbeat(claim["lease_id"], claim["lease_token"], path=path)
+                last_heartbeat = time.monotonic()
+
+        def on_stage(staging_path: str):
+            _save_remote_stage_identity(claim, staging_path, path=path)
+
+        def on_finalisation(result: dict):
+            nonlocal finalisation
+            finalisation = result
+
+        transferred = transfer_protocols.transfer_remote_file(
+            profile, credential, stream, claim["destination_path"], "upload",
+            progress=on_progress, allow_private=allow_private,
+            conflict_policy=claim["conflict_policy"],
+            staging_callback=on_stage,
+            finalisation_callback=on_finalisation,
+        )
+        after = os.fstat(stream.fileno())
+        stream.close()
+        stream = None
+        if (before.st_size, before.st_mtime_ns, before.st_ino) != (
+            after.st_size, after.st_mtime_ns, after.st_ino
+        ):
+            raise ExecutionError("Local source changed during upload; remote staging was retained")
+        if transferred != before.st_size:
+            raise ExecutionError("Uploaded byte count did not match local source size")
+        _phase(claim, "VERIFYING", path=path)
+        _phase(claim, "FINALISING", path=path)
+        _finish(
+            claim, "COMPLETED", bytes_count=transferred,
+            finalisation=finalisation, path=path,
+        )
+        return {"job_id": claim["job_id"], "state": "COMPLETED",
+                "bytes_transferred": transferred, "finalisation": finalisation}
+    except Exception as exc:
+        if stream is not None:
+            try:
+                stream.close()
+            except Exception:
+                pass
+        reason = str(exc) if isinstance(exc, (ExecutionError, transfer_protocols.RemoteConflictError,
+                                               transfer_protocols.RemoteAtomicityUnsupported)) else (
+            "Upload failed; remote staging data was retained for reconciliation"
+        )
+        code = "REMOTE_CONFLICT" if isinstance(exc, transfer_protocols.RemoteConflictError) else (
+            "REMOTE_ATOMICITY_UNSUPPORTED" if isinstance(exc, transfer_protocols.RemoteAtomicityUnsupported) else (
+                "EXECUTION_FAILED" if isinstance(exc, ExecutionError) else "REMOTE_OR_LOCAL_IO_FAILED"
+            )
+        )
+        try:
+            _finish(claim, "NEEDS_ATTENTION", reason=reason, failure_code=code,
+                    bytes_count=transferred, path=path)
+        except Exception:
+            pass
+        return {"job_id": claim.get("job_id"), "state": "NEEDS_ATTENTION",
+                "reason": reason}
