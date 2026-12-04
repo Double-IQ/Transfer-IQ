@@ -44,11 +44,12 @@ def setup_job(tmp_path):
 
 def test_claim_is_atomic_and_returns_one_time_lease_token(tmp_path):
     path, job_id = setup_job(tmp_path)
-    claim = claim_next_job("worker-a", path=path, now=1000)
+    now = int(time.time())
+    claim = claim_next_job("worker-a", path=path, now=now)
     assert claim["job_id"] == job_id
     assert claim["attempt_number"] == 1
     assert claim["lease_token"]
-    assert claim_next_job("worker-b", path=path, now=1000) is None
+    assert claim_next_job("worker-b", path=path, now=now) is None
     db = connect(path)
     try:
         lease = db.execute("SELECT token_hash FROM worker_leases WHERE lease_id=?", (claim["lease_id"],)).fetchone()
@@ -60,20 +61,22 @@ def test_claim_is_atomic_and_returns_one_time_lease_token(tmp_path):
 
 def test_heartbeat_requires_live_fencing_token(tmp_path):
     path, _ = setup_job(tmp_path)
-    claim = claim_next_job("worker-a", path=path, now=1000)
-    assert heartbeat(claim["lease_id"], claim["lease_token"], path=path, now=1010) == 1070
+    now = int(time.time())
+    claim = claim_next_job("worker-a", path=path, now=now)
+    assert heartbeat(claim["lease_id"], claim["lease_token"], path=path, now=now + 10) == now + 70
     with pytest.raises(LeaseError):
-        heartbeat(claim["lease_id"], "wrong-token", path=path, now=1011)
+        heartbeat(claim["lease_id"], "wrong-token", path=path, now=now + 11)
     with pytest.raises(LeaseError):
-        heartbeat(claim["lease_id"], claim["lease_token"], path=path, now=1070)
+        heartbeat(claim["lease_id"], claim["lease_token"], path=path, now=now + 70)
 
 
 def test_expired_lease_is_revoked_and_job_requires_reconciliation(tmp_path):
     path, job_id = setup_job(tmp_path)
-    claim = claim_next_job("worker-a", lease_seconds=15, path=path, now=1000)
-    assert revoke_expired_leases(path=path, now=1015) == 1
+    now = int(time.time())
+    claim = claim_next_job("worker-a", lease_seconds=15, path=path, now=now)
+    assert revoke_expired_leases(path=path, now=now + 15) == 1
     with pytest.raises(LeaseError):
-        heartbeat(claim["lease_id"], claim["lease_token"], path=path, now=1016)
+        heartbeat(claim["lease_id"], claim["lease_token"], path=path, now=now + 16)
     db = connect(path)
     try:
         job = db.execute("SELECT state,state_reason FROM transfer_jobs WHERE job_id=?", (job_id,)).fetchone()
@@ -83,7 +86,7 @@ def test_expired_lease_is_revoked_and_job_requires_reconciliation(tmp_path):
         assert "reconcile" in job["state_reason"]
         assert attempt["state"] == "NEEDS_ATTENTION"
         assert attempt["failure_code"] == "WORKER_LEASE_EXPIRED"
-        assert lease["revoked_at"] == 1015
+        assert lease["revoked_at"] == now + 15
     finally:
         db.close()
 
