@@ -22,9 +22,9 @@ def transfer_remote_file(profile: dict, credential: dict, local_file: BinaryIO,
                          finalisation_callback: Callable[[dict], None] | None = None) -> int:
     if direction not in {"upload", "download"}:
         raise ValueError("Transfer direction must be upload or download")
+    remote_path = protocols._safe_path(remote_path)
     if direction == "upload" and conflict_policy not in {"ask", "skip", "overwrite", "rename"}:
         raise ValueError("Uploads require an explicit remote conflict policy")
-    remote_path = protocols._safe_path(remote_path)
     callback = progress or (lambda _count: None)
     protocol = profile.get("protocol")
     host, port, username = profile.get("host"), profile.get("port"), profile.get("username")
