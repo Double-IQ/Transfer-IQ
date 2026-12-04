@@ -80,16 +80,16 @@ def test_transfer_creation_requires_https():
 
 def test_local_root_routes_require_authenticated_https_session():
     secure_client = TestClient(app, base_url="https://testserver")
-    response = secure_client.get("/api/v1/local-roots")
+    response = secure_client.get("/api/v1/files/roots")
     assert response.status_code == 401
     assert response.json()["error"]["message"] == "Authentication required"
-    browse = secure_client.get("/api/v1/local-roots/not-a-root/browse")
+    browse = secure_client.get("/api/v1/files/local/not-a-root")
     assert browse.status_code == 401
     assert browse.json()["error"]["message"] == "Authentication required"
 
 
 def test_local_root_routes_refuse_plain_http():
-    assert client.get("/api/v1/local-roots").status_code == 400
-    response = client.get("/api/v1/local-roots/not-a-root/browse")
+    assert client.get("/api/v1/files/roots").status_code == 400
+    response = client.get("/api/v1/files/local/not-a-root")
     assert response.status_code == 400
     assert response.json()["error"]["message"] == "HTTPS is required for local filesystem access"
