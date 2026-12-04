@@ -388,6 +388,7 @@ def finalise_staging_file(owner_id: str, root_id: str, destination_path: str,
             raise LocalConflictError("Destination already exists; user resolution is required")
         if exists and conflict_policy == "skip":
             os.unlink(staging_name, dir_fd=parent_fd)
+            os.fsync(parent_fd)
             return {"status": "skipped", "destination_name": target_name, "size_bytes": stage_info.st_size}
         if exists and conflict_policy == "rename":
             original = PurePosixPath(destination_name)
@@ -398,6 +399,7 @@ def finalise_staging_file(owner_id: str, root_id: str, destination_path: str,
                     os.link(staging_name, candidate, src_dir_fd=parent_fd,
                             dst_dir_fd=parent_fd, follow_symlinks=False)
                     os.unlink(staging_name, dir_fd=parent_fd)
+                    os.fsync(parent_fd)
                     target_name = candidate
                     return {"status": "completed", "destination_name": target_name,
                             "size_bytes": stage_info.st_size}
