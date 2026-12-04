@@ -140,3 +140,40 @@ def test_staging_metadata_is_hidden_when_locator_does_not_match_destination(tmp_
     finally:
         db.close()
     assert get_transfer(owner, job["id"], path=path)["staging"] is None
+
+
+def test_needs_attention_download_exposes_validated_local_stage(tmp_path):
+    import json
+    path, owner, root, connection = setup_owner(tmp_path)
+    body = {
+        "operation": "copy", "direction": "download",
+        "source": {"kind": "remote", "connection_id": connection, "path": "/incoming/monthly.csv"},
+        "destination": {"kind": "local", "root_id": root, "path": "reports/monthly.csv"},
+        "conflict_policy": "ask", "verification": {"mode": "size"},
+    }
+    job = create_transfer(owner, body, path=path)
+    now = int(time.time())
+    attempt = str(uuid.uuid4())
+    stage = ".transferiq-" + "c" * 32 + ".part"
+    db = connect(path)
+    try:
+        db.execute(
+            """INSERT INTO transfer_attempts
+               (attempt_id,job_id,attempt_number,state,started_at,ended_at,created_at,staging_identity_json)
+               VALUES(?,?,1,'NEEDS_ATTENTION',?,?,?,?)""",
+            (attempt, job["id"], now, now, now, json.dumps({
+                "root_id": root, "destination_path": "reports/monthly.csv",
+                "staging_name": stage,
+            })),
+        )
+        db.execute(
+            "UPDATE transfer_jobs SET state='NEEDS_ATTENTION',current_attempt_id=? WHERE job_id=?",
+            (attempt, job["id"]),
+        )
+    finally:
+        db.close()
+    result = get_transfer(owner, job["id"], path=path)
+    assert result["staging"] == {
+        "kind": "local", "root_id": root, "path": stage,
+        "destination_path": "reports/monthly.csv", "inspection_required": True,
+    }
