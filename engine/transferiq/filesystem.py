@@ -89,7 +89,10 @@ def register_root(owner_id: str, display_name: str, selected_path: str | os.Path
     if not candidate.is_absolute():
         raise ValueError("Selected root must be an absolute path")
     canonical = str(candidate.resolve(strict=True))
-    fd = _open_absolute_directory(canonical)
+    try:
+        fd = _open_absolute_directory(canonical)
+    except OSError as exc:
+        raise ValueError("Selected root is not an accessible directory") from exc
     try:
         info = os.fstat(fd)
         if not stat.S_ISDIR(info.st_mode):
@@ -190,7 +193,7 @@ def open_local_file(owner_id: str, root_id: str, relative_path: str, *,
     if access not in {"read", "write_new"}:
         raise ValueError("Unsupported local file access mode")
     parts = _segments(relative_path)
-    permission = "read" if access == "read" else "write"
+    permission = "read" if access == "read" else "create"
     record = _root_record(owner_id, root_id, permission, path)
     root_fd = _open_registered_root(record)
     parent_fd = None
@@ -250,3 +253,34 @@ def list_local_directory(owner_id: str, root_id: str, relative_path: str = ".", 
         raise FilesystemAccessError("Local directory could not be listed safely") from exc
     finally:
         os.close(current)
+
+
+def disable_root(owner_id: str, root_id: str, *, path=None) -> bool:
+    """Revoke an owner's root grant; future opens fail immediately."""
+    now = int(time.time())
+    db = connect(path)
+    try:
+        db.execute("BEGIN IMMEDIATE")
+        row = db.execute(
+            "SELECT root_id FROM filesystem_roots WHERE owner_id=? AND root_id=? AND disabled_at IS NULL",
+            (owner_id, root_id),
+        ).fetchone()
+        if row is None:
+            db.commit()
+            return False
+        db.execute(
+            "UPDATE filesystem_roots SET disabled_at=?,updated_at=?,version=version+1 WHERE root_id=?",
+            (now, now, root_id),
+        )
+        db.execute(
+            "UPDATE filesystem_root_bindings SET disabled_at=? WHERE root_id=? AND disabled_at IS NULL",
+            (now, root_id),
+        )
+        db.commit()
+        return True
+    except Exception:
+        if db.in_transaction:
+            db.rollback()
+        raise
+    finally:
+        db.close()
