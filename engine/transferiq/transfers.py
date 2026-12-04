@@ -21,7 +21,10 @@ def _endpoint(value, expected, owner_id, db):
     if expected=="local":
         if path.startswith("/") or any(part in {".",".."} for part in PurePosixPath(path).parts):
             raise ValueError("Local paths must be relative and cannot traverse")
-        row=db.execute("SELECT 1 FROM filesystem_roots WHERE owner_id=? AND root_id=? AND disabled_at IS NULL",(owner_id,value["root_id"])).fetchone()
+        row=db.execute("""SELECT 1 FROM filesystem_roots r JOIN filesystem_root_bindings b
+            ON b.root_id=r.root_id AND b.owner_id=r.owner_id
+            WHERE r.owner_id=? AND r.root_id=? AND r.disabled_at IS NULL AND b.disabled_at IS NULL""",
+            (owner_id,value["root_id"])).fetchone()
     else:
         if not path.startswith("/") or ".." in PurePosixPath(path).parts:
             raise ValueError("Remote paths must be absolute and cannot traverse")
