@@ -284,3 +284,25 @@ def disable_root(owner_id: str, root_id: str, *, path=None) -> bool:
         raise
     finally:
         db.close()
+
+
+def list_roots(owner_id: str, *, path=None) -> list[dict]:
+    """Return only public root metadata; never disclose engine filesystem paths."""
+    db = connect(path)
+    try:
+        rows = db.execute(
+            """SELECT r.root_id,r.display_name,r.permissions_json,r.created_at,r.version
+               FROM filesystem_roots r JOIN filesystem_root_bindings b
+                 ON b.root_id=r.root_id AND b.owner_id=r.owner_id
+               WHERE r.owner_id=? AND r.disabled_at IS NULL AND b.disabled_at IS NULL
+               ORDER BY r.display_name COLLATE NOCASE,r.root_id""",
+            (owner_id,),
+        ).fetchall()
+        return [
+            {"root_id": row["root_id"], "display_name": row["display_name"],
+             "permissions": json.loads(row["permissions_json"]),
+             "created_at": row["created_at"], "version": row["version"]}
+            for row in rows
+        ]
+    finally:
+        db.close()
