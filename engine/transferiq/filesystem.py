@@ -12,6 +12,7 @@ import secrets
 import stat
 import time
 import uuid
+from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
 
 from .database import connect
@@ -243,9 +244,13 @@ def list_local_directory(owner_id: str, root_id: str, relative_path: str = ".", 
                 kind = "directory" if stat.S_ISDIR(info.st_mode) else (
                     "file" if stat.S_ISREG(info.st_mode) else "other"
                 )
-                entries.append({"name": name, "kind": kind,
-                                "size_bytes": info.st_size if kind == "file" else None,
-                                "modified_at": int(info.st_mtime)})
+                entries.append({
+                    "name": name, "kind": kind,
+                    "size_bytes": info.st_size if kind == "file" else None,
+                    "modified_at": datetime.fromtimestamp(info.st_mtime, timezone.utc).isoformat().replace("+00:00", "Z"),
+                    "permissions": None,
+                    "capabilities": ["browse"] if kind == "directory" else (["read"] if kind == "file" else []),
+                })
             except FileNotFoundError:
                 continue
         return entries
@@ -299,9 +304,9 @@ def list_roots(owner_id: str, *, path=None) -> list[dict]:
             (owner_id,),
         ).fetchall()
         return [
-            {"root_id": row["root_id"], "display_name": row["display_name"],
-             "permissions": json.loads(row["permissions_json"]),
-             "created_at": row["created_at"], "version": row["version"]}
+            {"id": row["root_id"], "display_name": row["display_name"],
+             "permissions": [name for name, granted in json.loads(row["permissions_json"]).items() if granted],
+             "enabled": True, "availability": "available", "version": row["version"]}
             for row in rows
         ]
     finally:
