@@ -272,10 +272,11 @@ def _save_remote_stage_identity(claim: dict, staging_path: str, *, path=None) ->
 
 
 def execute_upload(claim: dict, *, path=None, allow_private: bool = False) -> dict:
-    """Execute an SFTP local-to-remote upload through a unique remote staging file.
+    """Execute a local-to-remote upload through a unique remote staging file.
 
-    FTP/FTPS promotion remains disabled until safe server-specific atomic rename
-    behavior can be guaranteed. A partial remote stage is recorded for recovery.
+    SFTP supports safe conflict-aware promotion where server capabilities allow.
+    FTP/FTPS currently stage bytes but fail closed before destination promotion;
+    the staging identity is retained for manual or future automated recovery.
     """
     if claim.get("direction") != "upload" or claim.get("source_kind") != "local" or claim.get("destination_kind") != "remote":
         raise ValueError("This executor currently supports uploads only")
