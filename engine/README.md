@@ -30,7 +30,7 @@ The database is stored in the user's application-data directory, or under `TRANS
 - Durable owner-scoped transfer queue, attempt records, byte progress and fenced worker leases.
 - Remote-to-local download execution with local staging, size verification and explicit attention states for conflicts or failures.
 - First-pass local-to-remote upload execution through unique remote staging files and source-stability checks. SFTP supports conflict-aware promotion (ask, skip, rename, atomic overwrite where the server supports the POSIX rename extension). FTP/FTPS uploads are staged but final promotion deliberately fails closed.
-- Standalone queue worker service. It currently claims download jobs first, then upload jobs when no download is queued:
+- Standalone queue worker service. It claims the oldest queued job across both directions, preventing either direction from being starved:
   ```bash
   PYTHONPATH=engine python -m transferiq.worker_service
   ```
