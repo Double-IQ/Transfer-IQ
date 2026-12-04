@@ -18,10 +18,26 @@ def test_run_once_claims_only_downloads_and_executes_claim(monkeypatch):
     assert result == {"job_id": "job-1", "state": "COMPLETED", "expired_leases_reconciled": 2}
 
 
+def test_run_once_falls_back_to_upload_queue(monkeypatch):
+    calls = []
+    monkeypatch.setattr(worker_service, "revoke_expired_leases", lambda **_kwargs: 0)
+    def claim(_worker, **kwargs):
+        calls.append(kwargs["direction"])
+        return None if kwargs["direction"] == "download" else {"job_id": "upload-1", "direction": "upload"}
+    monkeypatch.setattr(worker_service, "claim_next_job", claim)
+    monkeypatch.setattr(worker_service.executor, "execute_upload",
+                        lambda received, **_kwargs: {"job_id": received["job_id"], "state": "COMPLETED"})
+    result = worker_service.run_once("worker-test")
+    assert calls == ["download", "upload"]
+    assert result["job_id"] == "upload-1"
+
+
 def test_run_once_returns_idle_without_executing(monkeypatch):
     monkeypatch.setattr(worker_service, "revoke_expired_leases", lambda **_kwargs: 0)
     monkeypatch.setattr(worker_service, "claim_next_job", lambda *_args, **_kwargs: None)
     monkeypatch.setattr(worker_service.executor, "execute_download",
+                        lambda *_args, **_kwargs: (_ for _ in ()).throw(AssertionError("must not execute")))
+    monkeypatch.setattr(worker_service.executor, "execute_upload",
                         lambda *_args, **_kwargs: (_ for _ in ()).throw(AssertionError("must not execute")))
     assert worker_service.run_once("worker-test") == {
         "state": "IDLE", "expired_leases_reconciled": 0
