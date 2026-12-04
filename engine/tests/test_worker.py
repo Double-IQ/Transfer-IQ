@@ -94,3 +94,13 @@ def test_claim_rejects_invalid_worker_and_lease_duration(tmp_path):
         claim_next_job("../worker", path=path)
     with pytest.raises(ValueError):
         claim_next_job("worker", lease_seconds=5, path=path)
+
+
+def test_worker_can_filter_claims_to_supported_direction(tmp_path):
+    path, job_id = setup_job(tmp_path)
+    now = int(time.time())
+    assert claim_next_job("download-worker", direction="download", path=path, now=now) is None
+    claim = claim_next_job("upload-worker", direction="upload", path=path, now=now)
+    assert claim["job_id"] == job_id
+    with pytest.raises(ValueError, match="direction"):
+        claim_next_job("bad-worker", direction="sync", path=path, now=now)
