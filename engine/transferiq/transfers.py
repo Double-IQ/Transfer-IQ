@@ -154,7 +154,8 @@ def get_transfer(owner_id, job_id, *, path=None):
         row=db.execute("""SELECT j.*,a.attempt_number AS current_attempt_number,
             a.started_at AS current_started_at,a.ended_at AS current_ended_at,
             a.bytes_confirmed AS current_bytes_confirmed,a.total_bytes AS current_total_bytes,
-            a.failure_code AS current_failure_code,a.failure_detail_redacted AS current_failure_detail
+            a.failure_code AS current_failure_code,a.failure_detail_redacted AS current_failure_detail,
+            a.staging_identity_json AS current_staging_identity
             FROM transfer_jobs j LEFT JOIN transfer_attempts a ON a.attempt_id=j.current_attempt_id
             WHERE j.owner_id=? AND j.job_id=? AND j.deleted_at IS NULL""",(owner_id,job_id)).fetchone()
         if row is None: raise TransferNotFound(job_id)
