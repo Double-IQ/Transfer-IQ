@@ -16,7 +16,7 @@ The ASGI application is `transferiq.app:app`. The current developer launch binds
 PYTHONPATH=engine python -m uvicorn transferiq.app:app --host 127.0.0.1 --port 8765
 ```
 
-The database is stored in the user's application-data directory, or under `TRANSFERIQ_DATA_DIR` when configured. SQLite files are created with private permissions.
+The database is stored in the user's application-data directory, or under `TRANSFERIQ_DATA_DIR` when configured. SQLite files are created with private permissions. The API starts its embedded queue worker by default; set `TRANSFERIQ_WORKER_ENABLED=0` to disable it when running a separate worker service.
 
 **Important:** authentication, profile mutation, credential operations, remote connection tests/browsing, local-root browsing and transfer creation require HTTPS. Trusted local HTTPS provisioning and the first-run trusted setup flow are not implemented yet. The HTTP developer launch is therefore useful for the shell and health checks, not a complete usable client. Do not expose this build to a LAN or public network.
 
@@ -40,7 +40,7 @@ The database is stored in the user's application-data directory, or under `TRANS
 
 - Safe remote upload promotion is currently implemented for SFTP. FTP/FTPS uploads stream to a unique hidden staging file, but promotion is deliberately blocked until a server-specific atomic capability is verified; the staging file is retained and the job is parked in NEEDS_ATTENTION rather than risking destination replacement.
 - Checksum verification, pause/resume/cancel/retry controls and automatic restart reconciliation remain outstanding.
-- The worker service is a separate process with singleton lease protection and liveness reporting, but is not automatically supervised by the API application or installed as an operating-system service. It must still be launched and restarted by the host administrator.
+- The API now supervises an embedded worker by default and stops it during graceful application shutdown. A separate worker process remains supported and is protected by the same singleton lease. Host-level service installation, startup-on-boot and restart supervision are still required for production deployments.
 - Trusted HTTPS loopback provisioning and out-of-band setup-proof delivery remain outstanding.
 - Native folder picker/first-run pairing and secure Windows/macOS filesystem adapters remain outstanding; the current local filesystem adapter is POSIX-only.
 - SSH host-key enrollment UX and end-user installation/upgrade flows remain outstanding.
