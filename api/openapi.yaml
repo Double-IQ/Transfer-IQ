@@ -12,8 +12,8 @@ info:
     name: Proprietary
     identifier: LicenseRef-Proprietary
 servers:
-  - url: https://127.0.0.1:8765/api/v1
-    description: Proposed desktop-local secure loopback origin; the engine must provision and trust its local TLS certificate before authentication is enabled.
+  - url: http://localhost:8765/api/v1
+    description: Desktop-local same-origin PWA and engine. Plain HTTP is accepted only for the exact localhost hostname from a loopback peer; remote deployments remain HTTPS-only.
   - url: https://engine.example.invalid/api/v1
     description: Placeholder for a remotely hosted engine. Replace before deployment.
 tags:
@@ -34,6 +34,39 @@ tags:
 security:
   - sessionCookie: []
 paths:
+  /auth/local-setup-proof:
+    post:
+      tags: [Authentication]
+      operationId: issueLocalSetupProof
+      security: []
+      summary: Issue a short-lived first-owner proof to the local application.
+      description: |
+        Local desktop mode only. The request must use the exact localhost
+        hostname, originate from a loopback peer, and include the same-origin
+        Origin header. Cross-origin, LAN and remote requests are rejected.
+        The response is non-cacheable. Remote deployments must provision the
+        setup proof through a separate trusted operator channel.
+      responses:
+        "200":
+          description: One-time proof issued; expires after five minutes.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, meta]
+                properties:
+                  data:
+                    type: object
+                    required: [setup_proof]
+                    properties:
+                      setup_proof:
+                        type: string
+                  meta:
+                    type: object
+        "403":
+          description: Request is not from the same-origin localhost application.
+        "409":
+          description: Owner setup is already complete.
   /auth/setup:
     post:
       tags: [Authentication]
@@ -43,11 +76,11 @@ paths:
       description: |
         Available only before an owner exists; not a public registration endpoint.
         On first engine startup, the engine generates a cryptographically random
-        256-bit base64url proof, stores only its hash, and exposes the proof once
-        through a trusted provisioning channel: a native local launcher window
-        for desktop mode, or an authenticated operator console/protected
-        owner-only file for remote mode. Never place the proof in a URL, browser
-        storage, logs, analytics or ordinary application diagnostics. The proof
+        256-bit base64url proof and stores only its hash. Desktop-local mode
+        exposes the proof through the same-origin localhost bootstrap operation;
+        remote mode requires a trusted operator provisioning channel. Never
+        place the proof in a URL, persistent browser storage, logs, analytics
+        or ordinary application diagnostics. The proof
         expires after five minutes, is rate-limited, and is atomically consumed
         with successful owner creation. Failed attempts are throttled. Once an
         owner exists, setup is permanently disabled; recovery is a separate
@@ -903,7 +936,7 @@ components:
     sessionCookie:
       type: apiKey
       in: cookie
-      name: __Host-tq_session
+      name: transferiq_session
       description: Opaque HttpOnly session cookie; raw token is never returned in JSON.
     csrfHeader:
       type: apiKey
@@ -930,7 +963,7 @@ components:
       required: true
       description: |
         Uniform cookie profile for both deployments. The cookie is named
-        __Host-tq_session and is HttpOnly, Secure, SameSite=Strict, Path=/,
+        transferiq_session and is HttpOnly, Secure, SameSite=Strict, Path=/,
         host-only (no Domain attribute), and expires according to the server's
         idle and absolute session limits. Remote mode requires HTTPS with a
         valid certificate. Desktop-local mode also requires a trusted HTTPS
