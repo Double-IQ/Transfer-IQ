@@ -319,8 +319,9 @@ def consume_root_selection(owner_id: str, selection_handle: str, display_name: s
         )
         db.commit()
         return {
-            "root_id": root_id, "display_name": display_name.strip(),
-            "permissions": internal_permissions, "created_at": now_value,
+            "id": root_id, "display_name": display_name.strip(),
+            "permissions": [name for name, granted in internal_permissions.items() if granted],
+            "enabled": True, "availability": "available", "version": 1,
         }
     except Exception:
         if db.in_transaction:
