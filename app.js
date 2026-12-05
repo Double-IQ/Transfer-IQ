@@ -132,8 +132,8 @@
   }
   function showRemoteMessage(title,detail){selectedRemotePath=null;const box=document.createElement("div");box.className="empty-state";const strong=document.createElement("strong");strong.textContent=title;const p=document.createElement("p");p.textContent=detail;box.append(strong,p);$("remoteFiles").replaceChildren(box);updateTransferActions();}
   let currentRemotePath="/";
-  function parentRemotePath(path){const clean=path.replace(/\\/+$/,"")||"/";if(clean==="/")return "/";const index=clean.lastIndexOf("/");return index<=0?"/":clean.slice(0,index);}
-  function joinRemotePath(base,name){return (base==="/"?"":base.replace(/\\/+$/,""))+"/"+name;}
+  function parentRemotePath(path){const clean=path.replace(/\/+$/,"")||"/";if(clean==="/")return "/";const index=clean.lastIndexOf("/");return index<=0?"/":clean.slice(0,index);}
+  function joinRemotePath(base,name){return (base==="/"?"":base.replace(/\/+$/,""))+"/"+name;}
   function renderRemoteListing(listing){
     const container=$("remoteFiles");container.replaceChildren();currentRemotePath=listing.path||"/";
     selectedRemotePath=null;
@@ -288,7 +288,8 @@
   document.querySelectorAll(".nav-item").forEach(button=>button.addEventListener("click",()=>{
     document.querySelectorAll(".nav-item").forEach(item=>item.classList.toggle("active",item===button));
     const [title,subtitle]=pages[button.dataset.view];$("pageTitle").textContent=title;$("pageSubtitle").textContent=subtitle;
-    if(button.dataset.view==="sites")loadProfiles();\n    if(button.dataset.view==="queue"||button.dataset.view==="history")refreshQueue();
+    if(button.dataset.view==="sites")loadProfiles();
+    if(button.dataset.view==="queue"||button.dataset.view==="history")refreshQueue();
   }));
   $("chooseFiles").addEventListener("click",()=>{});
   $("chooseFolder").addEventListener("click",chooseLocalFolder);
