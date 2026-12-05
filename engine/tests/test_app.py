@@ -293,7 +293,7 @@ def test_native_folder_picker_is_unavailable_to_remote_https_hosts():
         app, base_url="https://engine.example.test", client=("192.0.2.30", 50123)
     )
     response = remote_client.post(
-        "/api/v1/files/roots", json={},
+        "/api/v1/files/roots/selection", json={},
         headers={"Origin": "https://engine.example.test"},
     )
     assert response.status_code == 403
