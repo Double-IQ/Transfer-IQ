@@ -51,6 +51,7 @@ jobs:
           chmod 0755 dist/TransferIQ-Linux/transferiq-engine
           chmod 0755 dist/TransferIQ-Linux/transferiq-picker
           chmod 0755 dist/TransferIQ-Linux/install-linux.sh
+          chmod 0755 dist/TransferIQ-Linux/Install-TransferIQ.desktop
           cd dist && zip -r -X TransferIQ-Linux-x86_64.zip TransferIQ-Linux
 
       - name: Smoke-test frozen engine and bundled PWA assets
