@@ -157,7 +157,7 @@
     if(!await ensureLogin())return;
     const button=$("chooseFolder");button.disabled=true;
     try{
-      const result=await api("/files/roots/select",{method:"POST",body:"{}"});
+      const result=await api("/files/roots",{method:"POST",body:"{}"});
       if(result.data?.cancelled){showLocalMessage("Folder selection cancelled","No folder access was granted.");return;}
       await refreshLocalRoots();
       await browseLocal(result.data.root_id,".");
