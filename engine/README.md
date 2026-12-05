@@ -45,4 +45,4 @@ The database is stored in the user's application-data directory, or under `TRANS
 - Native folder picker/first-run pairing and secure Windows/macOS filesystem adapters remain outstanding; the current local filesystem adapter is POSIX-only.
 - SSH host-key enrollment UX and end-user installation/upgrade flows remain outstanding.
 
-The health endpoint intentionally continues to report transfers unavailable until the complete supported worker lifecycle and transfer capabilities are integrated and validated. The engine regression suite currently passes 89 tests; one upstream Starlette/AnyIO deprecation warning remains.
+The health endpoint intentionally continues to report transfers unavailable until the complete supported worker lifecycle and transfer capabilities are integrated and validated. The engine regression suite currently passes 94 tests; one upstream Starlette/AnyIO deprecation warning remains. Native local folder selection uses five-minute owner-bound, single-use handles stored hashed in SQLite; root grants can be revoked.
