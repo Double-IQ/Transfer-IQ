@@ -10,7 +10,7 @@ python -m venv .venv
 python -m pip install -r engine/requirements.txt
 ```
 
-The ASGI application is `transferiq.app:app`. The current developer launch binds to loopback at `127.0.0.1:8765` over HTTP:
+The ASGI application is `transferiq.app:app`. The current developer launch binds to loopback at `127.0.0.1:8765` over HTTP. Open the app specifically at `http://localhost:8765` (not the raw IP address) to use the browser-trustworthy localhost mode:
 
 ```bash
 PYTHONPATH=engine python -m uvicorn transferiq.app:app --host 127.0.0.1 --port 8765
@@ -18,7 +18,7 @@ PYTHONPATH=engine python -m uvicorn transferiq.app:app --host 127.0.0.1 --port 8
 
 The database is stored in the user's application-data directory, or under `TRANSFERIQ_DATA_DIR` when configured. SQLite files are created with private permissions. The API starts its embedded queue worker by default; set `TRANSFERIQ_WORKER_ENABLED=0` to disable it when running a separate worker service.
 
-**Important:** authentication, profile mutation, credential operations, remote connection tests/browsing, local-root browsing and transfer creation require HTTPS. Trusted local HTTPS provisioning and the first-run trusted setup flow are not implemented yet. The HTTP developer launch is therefore useful for the shell and health checks, not a complete usable client. Do not expose this build to a LAN or public network.
+**Transport and setup:** remote protected APIs require HTTPS. Local mode also accepts the exact `http://localhost` origin when the connecting peer is loopback; arbitrary HTTP hostnames and LAN clients are rejected. The local PWA can bootstrap its one-time first-owner proof through a same-origin, no-store endpoint. Remote first-owner setup still requires an out-of-band proof. The engine must remain bound to loopback in local mode; do not expose this development build to a LAN or public network.
 
 ## Implemented
 
@@ -41,7 +41,7 @@ The database is stored in the user's application-data directory, or under `TRANS
 - Safe remote upload promotion is currently implemented for SFTP. FTP/FTPS uploads stream to a unique hidden staging file, but promotion is deliberately blocked until a server-specific atomic capability is verified; the staging file is retained and the job is parked in NEEDS_ATTENTION rather than risking destination replacement.
 - Checksum verification, pause/resume/cancel/retry controls and automatic restart reconciliation remain outstanding.
 - The API now supervises an embedded worker by default and stops it during graceful application shutdown. A separate worker process remains supported and is protected by the same singleton lease. Host-level service installation, startup-on-boot and restart supervision are still required for production deployments.
-- Trusted HTTPS loopback provisioning and out-of-band setup-proof delivery remain outstanding.
+- Local same-origin localhost transport and first-owner setup bootstrap are implemented with loopback-peer and Origin checks. Remote first-owner setup still requires out-of-band proof delivery; remote deployments require HTTPS.
 - Native folder picker/first-run pairing and secure Windows/macOS filesystem adapters remain outstanding; the current local filesystem adapter is POSIX-only.
 - SSH host-key enrollment UX and end-user installation/upgrade flows remain outstanding.
 
