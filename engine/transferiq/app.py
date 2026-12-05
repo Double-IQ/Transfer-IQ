@@ -105,6 +105,32 @@ async def health():
                          "capabilities": {"connections": True, "remote_browsing": True, "transfers": False}})
 
 
+@app.post(API + "/auth/local-setup-proof")
+async def local_setup_proof(request: Request):
+    """Deliver first-run proof only to the same-origin local browser UI."""
+    client = request.client
+    if (request.url.hostname != "localhost" or client is None
+            or request.url.scheme not in {"http", "https"}):
+        return _error("Local setup is available only through localhost", 403)
+    try:
+        if not ipaddress.ip_address(client.host).is_loopback:
+            return _error("Local setup is available only to a loopback client", 403)
+    except ValueError:
+        return _error("Local setup is available only to a loopback client", 403)
+    origin = request.headers.get("origin")
+    expected_origin = str(request.base_url).rstrip("/")
+    if origin != expected_origin or request.headers.get("sec-fetch-site") not in {None, "same-origin"}:
+        return _error("Local setup requires the same-origin application", 403)
+    try:
+        proof = auth.issue_setup_proof()
+    except auth.SetupUnavailable:
+        return _error("Owner setup is already complete", 409)
+    response = JSONResponse({"data": {"setup_proof": proof}, "meta": _meta()})
+    response.headers["Cache-Control"] = "no-store"
+    response.headers["Pragma"] = "no-cache"
+    return response
+
+
 @app.post(API + "/auth/setup")
 async def setup(request: Request):
     if not _secure_request(request):
