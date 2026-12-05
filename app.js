@@ -38,7 +38,7 @@
     const headers={"Content-Type":"application/json",...(options.headers||{})};
     if(!["GET","HEAD"].includes((options.method||"GET").toUpperCase()))headers["X-CSRF-Token"]=csrfToken();
     const response=await fetch(API+path,{...options,headers,credentials:"same-origin"});
-    if(response.status===401)authenticated=false;
+    if(response.status===401){authenticated=false;updateTransferActions();}
     if(!response.ok){let msg="Request failed ("+response.status+")";try{msg=(await response.json()).error?.message||msg;}catch(_){}throw new Error(msg);}
     return response.status===204?null:response.json();
   }
@@ -46,7 +46,7 @@
     return location.protocol==="https:" || (location.protocol==="http:" && location.hostname==="localhost");
   }
   async function ensureLogin(){
-    try{await api("/auth/session");authenticated=true;return true;}catch(e){if(!/Authentication required/.test(e.message))throw e;}
+    try{await api("/auth/session");authenticated=true;updateTransferActions();return true;}catch(e){if(!/Authentication required/.test(e.message))throw e;}
     if(location.hostname==="localhost"){
       try{
         const bootstrap=await api("/auth/local-setup-proof",{method:"POST"});
@@ -158,6 +158,7 @@
     updateTransferActions();
   }
   function showLocalMessage(title, detail){
+    selectedLocalPath=null;updateTransferActions();
     const container=$("localFiles");container.innerHTML="";
     const state=document.createElement("div");state.className="empty-state";
     const strong=document.createElement("strong");strong.textContent=title;
@@ -188,6 +189,7 @@
         });
         row.append(open,details,revoke);container.append(row);
       });
+      updateTransferActions();
     }catch(e){showLocalMessage("Local folders unavailable",e.message);}
   }
   async function chooseLocalFolder(){
