@@ -2,9 +2,10 @@ TransferIQ for Linux (x86_64)
 
 INSTALL
 1. Extract the downloaded TransferIQ-Linux archive to a folder you own.
-2. Double-click Install-TransferIQ.desktop. If Ubuntu marks it untrusted, right-click it and choose "Allow Launching", then open it and confirm "Run in Terminal".
-3. After installation, launch TransferIQ from the Applications menu.
-4. The engine starts on loopback only and opens http://localhost:8765 in your browser.
+2. Double-click Install-TransferIQ.desktop. If Ubuntu asks whether to trust or launch it, choose "Allow Launching" or "Run as a Program".
+3. If it opens in a text editor, right-click the file, choose Properties > Permissions, enable "Allow executing file as a program", close Properties, then launch it again.
+4. After installation, launch TransferIQ from the Applications menu.
+5. The engine starts on loopback only and opens http://localhost:8765 in your browser.
 
 IMPORTANT
 - Keep transferiq-picker in the same folder as transferiq-engine in the extracted archive. The installer copies both together.
