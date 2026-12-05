@@ -1,7 +1,8 @@
 """TransferIQ engine application and first authenticated API slice.
 
-Authentication is HTTPS-only. Setup proof is accepted only when provisioned
-out-of-band; no unauthenticated endpoint reveals or issues that capability.
+Remote authentication requires HTTPS. Local mode also accepts the browser-trustworthy
+http://localhost origin from loopback peers only; first-run proof is delivered
+through a same-origin localhost bootstrap route. Remote setup remains out-of-band.
 """
 from contextlib import asynccontextmanager
 from pathlib import Path
