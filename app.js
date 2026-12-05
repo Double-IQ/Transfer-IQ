@@ -5,6 +5,8 @@
   let authenticated = false;
   let currentLocalRoot = null;
   let currentLocalPath = ".";
+  let selectedLocalPath = null;
+  let selectedRemotePath = null;
   const API = "/api/v1";
   const pages = {
     transfer:["Transfer workspace","Connect to an engine to manage your files and transfers."],
@@ -123,11 +125,38 @@
     }catch(e){alert("Could not save connection: "+e.message);}
   });
   function currentSite(){return sites.find(x=>x.id===$("connectionSelect").value);}
-  function showRemoteMessage(title,detail){const box=document.createElement("div");box.className="empty-state";const strong=document.createElement("strong");strong.textContent=title;const p=document.createElement("p");p.textContent=detail;box.append(strong,p);$("remoteFiles").replaceChildren(box);}
+  function updateTransferActions(){
+    const site=currentSite();
+    $("uploadSelected").disabled=!(authenticated&&site&&currentLocalRoot&&selectedLocalPath);
+    $("downloadSelected").disabled=!(authenticated&&site&&currentLocalRoot&&selectedRemotePath);
+  }
+  function showRemoteMessage(title,detail){selectedRemotePath=null;const box=document.createElement("div");box.className="empty-state";const strong=document.createElement("strong");strong.textContent=title;const p=document.createElement("p");p.textContent=detail;box.append(strong,p);$("remoteFiles").replaceChildren(box);updateTransferActions();}
   let currentRemotePath="/";
   function parentRemotePath(path){const clean=path.replace(/\\/+$/,"")||"/";if(clean==="/")return "/";const index=clean.lastIndexOf("/");return index<=0?"/":clean.slice(0,index);}
   function joinRemotePath(base,name){return (base==="/"?"":base.replace(/\\/+$/,""))+"/"+name;}
-  function renderRemoteListing(listing){const container=$("remoteFiles");container.replaceChildren();currentRemotePath=listing.path||"/";$("remotePath").textContent=(currentSite()?.host||"")+":"+(currentSite()?.port||"")+currentRemotePath;$("parentRemote").disabled=currentRemotePath==="/";if(!listing.entries.length){showRemoteMessage("Directory is empty","No files or folders were returned by the server.");return;}listing.entries.forEach(entry=>{const row=document.createElement("div");row.className="file-row";const name=document.createElement("button");name.type="button";name.className="remote-entry-name";name.textContent=(entry.kind==="directory"?"▰  ":"▤  ")+entry.name;name.disabled=entry.kind!=="directory";if(entry.kind==="directory")name.addEventListener("click",()=>browseRemote(joinRemotePath(currentRemotePath,entry.name)));const size=document.createElement("span");size.className="file-size";size.textContent=entry.kind==="directory"?"Folder":entry.size_bytes==null?"—":formatBytes(entry.size_bytes);row.append(name,size);container.append(row);});}
+  function renderRemoteListing(listing){
+    const container=$("remoteFiles");container.replaceChildren();currentRemotePath=listing.path||"/";
+    selectedRemotePath=null;
+    $("remotePath").textContent=(currentSite()?.host||"")+":"+(currentSite()?.port||"")+currentRemotePath;
+    $("parentRemote").disabled=currentRemotePath==="/";
+    if(!listing.entries.length){showRemoteMessage("Directory is empty","No files or folders were returned by the server.");return;}
+    listing.entries.forEach(entry=>{
+      const row=document.createElement("div");row.className="file-row";
+      const name=document.createElement("button");name.type="button";name.className="remote-entry-name";
+      name.textContent=(entry.kind==="directory"?"▰  ":"▤  ")+entry.name;
+      name.disabled=entry.kind!=="directory"&&entry.kind!=="file";
+      if(entry.kind==="directory")name.addEventListener("click",()=>browseRemote(joinRemotePath(currentRemotePath,entry.name)));
+      else if(entry.kind==="file")name.addEventListener("click",()=>{
+        selectedRemotePath=joinRemotePath(currentRemotePath,entry.name);
+        container.querySelectorAll(".file-row").forEach(item=>item.classList.remove("selected"));
+        row.classList.add("selected");updateTransferActions();
+      });
+      const size=document.createElement("span");size.className="file-size";
+      size.textContent=entry.kind==="directory"?"Folder":entry.size_bytes==null?"—":formatBytes(entry.size_bytes);
+      row.append(name,size);container.append(row);
+    });
+    updateTransferActions();
+  }
   function showLocalMessage(title, detail){
     const container=$("localFiles");container.innerHTML="";
     const state=document.createElement("div");state.className="empty-state";
@@ -183,7 +212,7 @@
     try{
       if(!authenticated&&!await ensureLogin())return;
       const result=await api("/files/local/"+encodeURIComponent(rootId)+"?path="+encodeURIComponent(path));
-      currentLocalRoot=rootId;currentLocalPath=result.data.path;
+      currentLocalRoot=rootId;currentLocalPath=result.data.path;selectedLocalPath=null;
       $("localPath").textContent=result.data.path==="."?"Approved folder":result.data.path;
       $("parentLocal").disabled=result.data.path===".";
       const container=$("localFiles");container.innerHTML="";
@@ -193,13 +222,52 @@
         const row=document.createElement("div");row.className="file-row";
         const name=document.createElement("button");name.type="button";name.className="remote-entry-name";
         name.textContent=(entry.kind==="directory"?"▰  ":"▤  ")+entry.name;
-        name.disabled=entry.kind!=="directory";
+        name.disabled=entry.kind!=="directory"&&entry.kind!=="file";
         if(entry.kind==="directory")name.addEventListener("click",()=>browseLocal(rootId,path==="."?entry.name:path+"/"+entry.name));
+        else if(entry.kind==="file")name.addEventListener("click",()=>{
+          selectedLocalPath=path==="."?entry.name:path+"/"+entry.name;
+          container.querySelectorAll(".file-row").forEach(item=>item.classList.remove("selected"));
+          row.classList.add("selected");updateTransferActions();
+        });
         const size=document.createElement("span");size.className="file-size";
         size.textContent=entry.kind==="directory"?"Folder":entry.size_bytes==null?"—":formatBytes(entry.size_bytes);
         row.append(name,size);container.append(row);
       });
+      updateTransferActions();
     }catch(e){showLocalMessage("Could not browse local folder",e.message);}
+  }
+  async function queueSelectedTransfer(direction){
+    const site=currentSite();
+    if(!site||!currentLocalRoot){$("transferNotice").textContent="Choose a saved connection and an approved local folder first.";$("transferNotice").hidden=false;return;}
+    if((direction==="upload"&&!selectedLocalPath)||(direction==="download"&&!selectedRemotePath))return;
+    const button=direction==="upload"?$("uploadSelected"):$("downloadSelected");
+    const localPath=direction==="upload"?selectedLocalPath:
+      (currentLocalPath==="."?selectedRemotePath.split("/").pop():currentLocalPath+"/"+selectedRemotePath.split("/").pop());
+    const remotePath=direction==="upload"
+      ?joinRemotePath(currentRemotePath,selectedLocalPath.split("/").pop())
+      :selectedRemotePath;
+    button.disabled=true;
+    $("transferNotice").hidden=false;
+    $("transferNotice").textContent="Adding "+direction+" to the durable transfer queue…";
+    try{
+      const payload={
+        operation:"copy",direction,
+        source:direction==="upload"
+          ?{kind:"local",root_id:currentLocalRoot,path:localPath}
+          :{kind:"remote",connection_id:site.id,path:remotePath},
+        destination:direction==="upload"
+          ?{kind:"remote",connection_id:site.id,path:remotePath}
+          :{kind:"local",root_id:currentLocalRoot,path:localPath},
+        conflict_policy:"ask",verification:{mode:"size"}
+      };
+      await api("/transfers",{method:"POST",body:JSON.stringify(payload)});
+      $("transferNotice").textContent=(direction==="upload"?"Upload":"Download")+" queued: "+(direction==="upload"?localPath:remotePath.split("/").pop());
+      await refreshQueue();
+      document.querySelector('[data-view="queue"]').click();
+    }catch(e){
+      $("transferNotice").textContent="Could not queue "+direction+": "+e.message;
+      updateTransferActions();
+    }
   }
   function parentLocalPath(path){
     if(!path||path===".")return ".";
@@ -207,7 +275,7 @@
   }
   function formatBytes(value){if(value<1024)return value+" B";const units=["KB","MB","GB","TB"];let n=value/1024,i=0;while(n>=1024&&i<units.length-1){n/=1024;i++;}return n.toFixed(1)+" "+units[i];}
   async function browseRemote(path=currentRemotePath){const site=currentSite();if(!site){showRemoteMessage("Choose a connection","Select a saved site first.");return;}$('refreshRemote').disabled=true;showRemoteMessage("Connecting…","Requesting a remote directory listing from the engine.");try{const result=await api("/connections/"+encodeURIComponent(site.id)+"/browse?path="+encodeURIComponent(path));renderRemoteListing(result.data);$("remotePath").textContent=site.host+":"+site.port+result.data.path;}catch(e){showRemoteMessage("Could not list remote files",e.message);}finally{$("refreshRemote").disabled=false;}}
-  $("connectionSelect").addEventListener("change",()=>{currentRemotePath="/";$("parentRemote").disabled=true;const site=currentSite();$("refreshRemote").disabled=!site;$("testConnection").disabled=!site;if(site){$("remotePath").textContent=site.host+":"+site.port;showRemoteMessage("Ready to connect","Press Refresh to securely connect and load this server's directory.");}else{$("remotePath").textContent="Not connected";showRemoteMessage("No server connected","Choose a saved site and connect to view its remote files.");}});
+  $("connectionSelect").addEventListener("change",()=>{currentRemotePath="/";$("parentRemote").disabled=true;const site=currentSite();$("refreshRemote").disabled=!site;$("testConnection").disabled=!site;selectedRemotePath=null;updateTransferActions();if(site){$("remotePath").textContent=site.host+":"+site.port;showRemoteMessage("Ready to connect","Press Refresh to securely connect and load this server's directory.");}else{$("remotePath").textContent="Not connected";showRemoteMessage("No server connected","Choose a saved site and connect to view its remote files.");}});
   $("refreshRemote").addEventListener("click",()=>browseRemote("/"));
   $("parentRemote").addEventListener("click",()=>browseRemote(parentRemotePath(currentRemotePath)));
   async function testConnection(){const site=currentSite();if(!site){showRemoteMessage("Choose a connection","Select a saved site first.");return;}const button=$("testConnection");button.disabled=true;button.textContent="Testing…";try{const result=await api("/connections/"+encodeURIComponent(site.id)+"/test",{method:"POST",body:"{}"});showRemoteMessage("Connection successful",site.protocol.toUpperCase()+" · "+site.host+":"+site.port+" · "+result.data.root_entry_count+" root entries found.");}catch(e){showRemoteMessage("Connection test failed",e.message);}finally{button.disabled=false;button.textContent="✓ Test";}}
@@ -221,6 +289,8 @@
   $("chooseFiles").addEventListener("click",()=>{});
   $("chooseFolder").addEventListener("click",chooseLocalFolder);
   $("parentLocal").addEventListener("click",()=>{if(currentLocalRoot)browseLocal(currentLocalRoot,parentLocalPath(currentLocalPath));});
+  $("uploadSelected").addEventListener("click",()=>queueSelectedTransfer("upload"));
+  $("downloadSelected").addEventListener("click",()=>queueSelectedTransfer("download"));
   $("settingsButton").addEventListener("click",()=>alert("Engine settings will be available as the authenticated engine workflow is completed."));
   checkEngine();
   window.setInterval(()=>{if(authenticated)refreshQueue();},5000);
