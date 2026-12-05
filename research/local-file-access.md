@@ -1,6 +1,6 @@
 # Local file access and platform permission boundaries
 
-**Status:** Architecture recommendation implemented in part — private root bindings, revocation, POSIX no-follow browsing/opening and same-directory staging are implemented and tested. Native folder selection/pairing, Windows/macOS adapters, installers and device validation remain outstanding.
+**Status:** Architecture recommendation implemented in part — private root bindings, revocation, POSIX no-follow browsing/opening, same-directory staging and a local-only native folder-picker endpoint are implemented. The picker grants list/read/create/rename without delete, accepts no browser-supplied path, and returns only an opaque root. Windows secure filesystem support, native pairing polish, installers and device validation remain outstanding.
 
 ## Executive recommendation
 
@@ -15,7 +15,7 @@ A browser File/Directory handle is not an operating-system path or a transferabl
 
 ### Desktop local mode
 - The local engine runs as the signed-in OS user by default and owns actual local filesystem I/O.
-- The user selects or authorises one or more local roots through a trusted OS/browser picker flow.
+- The user selects or authorises one or more local roots through a trusted OS/browser picker flow. The current local POSIX engine now opens a native Tk directory chooser from the authenticated localhost PWA; the engine itself receives the selected path and registers an opaque root. The initial grant is list/read/create/rename (no delete).
 - The engine stores its own validated root grants and exposes opaque root IDs and relative paths to the PWA; it does not accept arbitrary absolute paths from the browser.
 - A browser File System Access API handle may be used for browser-mediated import/export where supported, but it is not the engine's authority and must not be confused with an engine root grant.
 - Root grants must be revocable. Every operation revalidates the root ID, owner, operation, relative path and current OS access.
@@ -84,7 +84,7 @@ Design constraints:
 ## API and security implications
 
 - The existing API's filesystem root and relative-path operations should use opaque `root_id` values, never client-supplied absolute paths.
-- Root records are owner-scoped and bind to an engine-local canonical directory plus allowed operations (list/read/write/create/rename/delete).
+- Root records are owner-scoped and bind to an engine-local canonical directory plus allowed operations (list/read/write/create/rename/delete). The native picker endpoint requires an authenticated CSRF-protected session, exact localhost hostname and loopback peer; remote HTTPS hosts cannot invoke it.
 - Validate path segments, canonicalise safely, reject traversal, and defend against symlink/reparse-point escape and time-of-check/time-of-use races.
 - Revalidate OS access on every operation; permissions can change after a root was registered.
 - A selected root is not permission to access its parent, siblings, mount points or network shares outside the granted boundary.
