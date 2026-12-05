@@ -1052,7 +1052,10 @@ components:
         application/json:
           schema: { $ref: '#/components/schemas/ErrorResponse' }
     RateLimited:
-      description: Rate or resource limit exceeded.
+      description: |
+        Rate or resource limit exceeded. Owner login is throttled per peer:
+        five failed attempts within a 15-minute window trigger a five-minute
+        cooldown. The response includes Retry-After in seconds.
       headers:
         Retry-After: { schema: { type: integer, minimum: 1 } }
       content:
