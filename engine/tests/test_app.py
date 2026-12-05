@@ -21,11 +21,16 @@ def test_home_serves_transferiq_pwa():
     assert response.status_code == 200
     assert "TransferIQ" in response.text
     assert 'id="engineLabel"' in response.text
+    assert 'id="uploadSelected"' in response.text
+    assert 'id="downloadSelected"' in response.text
+    assert 'id="transferNotice"' in response.text
 
 
 def test_public_assets_are_served():
     assert client.get("/styles.css").status_code == 200
-    assert client.get("/app.js").status_code == 200
+    script = client.get("/app.js")
+    assert script.status_code == 200
+    assert "queueSelectedTransfer" in script.text
     assert client.get("/manifest.webmanifest").status_code == 200
 
 
