@@ -2,6 +2,6 @@
 Type=Application
 Name=Install TransferIQ
 Comment=Install TransferIQ for this Linux user
-Exec=/bin/sh -c "exec /bin/sh \"\${0%/*}/install-linux.sh\"" %k
+Exec=/bin/sh -c "exec /bin/sh \"${0%/*}/install-linux.sh\"" %k
 Terminal=true
 Categories=Network;FileTransfer;
