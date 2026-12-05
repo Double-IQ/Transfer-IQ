@@ -33,7 +33,7 @@ Implemented and tested:
 - Unresolved transfers expose a validated, owner-scoped staging-file locator in the API; the queue UI labels it for inspection. No automatic stage promotion or deletion is performed.
 - Worker shutdown responds to SIGINT/SIGTERM and stops polling cleanly between jobs; a currently executing transfer remains lease-fenced and is reconciled conservatively if interrupted.
 
-The last full engine test run before the localhost transport/setup changes completed successfully: **80 tests passed**, with one non-blocking warning. New localhost-specific security tests and a dedicated engine-test workflow have since been added; a fresh full-suite result is still pending.
+The latest full engine regression run, after the localhost transport/setup and `__Host-` session-cookie changes, completed successfully: **87 tests passed**, with one non-blocking dependency deprecation warning. The dedicated engine-test workflow now runs on engine/API changes.
 
 **Important implementation boundaries — not yet a finished transfer product:**
 - FTP/FTPS uploads are now streamed to unique hidden remote staging files, but promotion is deliberately blocked. Standard FTP RNFR/RNTO does not guarantee safe no-replace semantics across servers; the engine retains the staging file and marks the job for attention rather than risking replacement of an existing destination. A verified server-specific promotion adapter is still required.
