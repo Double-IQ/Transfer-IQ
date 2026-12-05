@@ -438,9 +438,9 @@ async def browse_remote_route(connection_id: str, request: Request, path: str = 
 
 
 
-@app.post(API + "/files/roots")
-async def select_local_root_route(request: Request):
-    """Open a local OS folder picker; never accept a filesystem path from the client."""
+@app.post(API + "/files/roots/selection")
+async def create_local_root_selection_route(request: Request):
+    """Open a native folder picker and issue a short-lived opaque selection handle."""
     if request.url.hostname != "localhost" or not _secure_request(request):
         return _error("Native folder selection is available only from the local localhost app", 403)
     client = request.client
@@ -457,19 +457,49 @@ async def select_local_root_route(request: Request):
     try:
         body = await request.json()
         if body != {}:
-            return _error("Folder selection does not accept client-supplied paths or permissions", 422)
+            return _error("Folder selection does not accept client-supplied paths", 422)
         selected_path = await run_in_threadpool(filesystem.select_directory)
         if not selected_path:
             return JSONResponse({"data": {"cancelled": True}, "meta": _meta()})
-        display_name = Path(selected_path).name or "Selected folder"
-        root = filesystem.register_root(
-            session["owner_id"], display_name, selected_path,
-            {"list": True, "read": True, "create": True, "rename": True},
-        )
+        selection = filesystem.create_root_selection(session["owner_id"], selected_path)
     except filesystem.FilesystemPickerUnavailable as exc:
         return _error(str(exc), 501)
     except filesystem.FilesystemPlatformUnsupported as exc:
         return _error(str(exc), 501)
+    except (ValueError, TypeError) as exc:
+        return _error(str(exc), 422)
+    except Exception:
+        return _error("Unable to prepare the selected local folder", 500)
+    return JSONResponse({"data": selection, "meta": _meta()}, status_code=201)
+
+
+@app.post(API + "/files/roots")
+async def register_local_root_route(request: Request):
+    """Consume a native picker capability; browser-supplied paths are never accepted."""
+    if request.url.hostname != "localhost" or not _secure_request(request):
+        return _error("Folder grants can be registered only by the local localhost app", 403)
+    client = request.client
+    try:
+        if client is None or not ipaddress.ip_address(client.host).is_loopback:
+            return _error("Folder grants require a loopback client", 403)
+    except ValueError:
+        return _error("Folder grants require a loopback client", 403)
+    _, session = _session(request)
+    if session is None:
+        return _error("Authentication required", 401)
+    if not _csrf_valid(request):
+        return _error("CSRF validation failed", 403)
+    try:
+        body = await request.json()
+        if (not isinstance(body, dict)
+                or set(body) != {"display_name", "selection_handle", "permissions"}):
+            return _error("Invalid folder grant request", 422)
+        root = filesystem.consume_root_selection(
+            session["owner_id"], body["selection_handle"],
+            body["display_name"], body["permissions"],
+        )
+    except filesystem.RootNotFound as exc:
+        return _error(str(exc), 409)
     except (ValueError, TypeError) as exc:
         return _error(str(exc), 422)
     except Exception:
