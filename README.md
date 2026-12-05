@@ -36,6 +36,8 @@ Implemented and tested:
 
 The latest full engine regression run, including localhost setup, `__Host-` session cookies, persistent per-peer login throttling, native folder selection handles and revocable local root grants, completed successfully: **94 tests passed**, with one non-blocking dependency deprecation warning. Dedicated engine tests, PWA shell checks and OpenAPI/security-contract validation run through GitHub Actions.
 
+A first **Linux x86_64 desktop package** is now available as the GitHub Actions artifact `TransferIQ-Linux-x86_64` (run 47493777130). The standalone engine and native picker are bundled together; CI smoke-tested the frozen app, static PWA assets, all five SQLite migrations and the first-run localhost setup endpoint. The artifact is temporary (30-day retention). Actual picker behaviour still needs a real Ubuntu desktop test; Windows and macOS packages are not built yet.
+
 **Important implementation boundaries — not yet a finished transfer product:**
 - FTP/FTPS uploads are now streamed to unique hidden remote staging files, but promotion is deliberately blocked. Standard FTP RNFR/RNTO does not guarantee safe no-replace semantics across servers; the engine retains the staging file and marks the job for attention rather than risking replacement of an existing destination. A verified server-specific promotion adapter is still required.
 - The API now supervises an embedded queue worker by default, with a renewable singleton lease, health reporting and graceful shutdown between jobs. A standalone worker remains supported. Host service installation, startup-on-boot, restart supervision and graceful deployment upgrades remain outstanding.
