@@ -30,6 +30,12 @@ class AuthenticationFailed(RuntimeError):
     pass
 
 
+class AuthenticationRateLimited(AuthenticationFailed):
+    def __init__(self, retry_after: int):
+        super().__init__("Too many login attempts; try again later")
+        self.retry_after = max(1, int(retry_after))
+
+
 class SessionInvalid(RuntimeError):
     pass
 
@@ -153,18 +159,51 @@ def setup_owner(setup_proof: str, password: str, display_name: str = "TransferIQ
         db.close()
 
 
-def login(password: str, *, path=None, now: int | None = None) -> tuple[str, dict[str, Any]]:
+def login(password: str, *, path=None, now: int | None = None,
+         peer_id: str = "unknown") -> tuple[str, dict[str, Any]]:
     current = int(time.time()) if now is None else now
+    if not isinstance(peer_id, str) or not peer_id or len(peer_id) > 128:
+        peer_id = "unknown"
+    peer_hash = hashlib.sha256(peer_id.encode("utf-8")).hexdigest()
     db = connect(path)
     try:
         db.execute("BEGIN IMMEDIATE")
         owner = db.execute("SELECT owner_id,password_hash FROM owners LIMIT 1").fetchone()
         if owner is None:
-            raise AuthenticationFailed("Owner account is not configured")
+            raise AuthenticationFailed("Invalid credentials")
+        throttle = db.execute(
+            "SELECT window_started_at,failure_count,blocked_until "
+            "FROM auth_login_throttles WHERE peer_hash=?", (peer_hash,)
+        ).fetchone()
+        failures = 0
+        window_started_at = current
+        if throttle is not None:
+            if throttle["blocked_until"] > current:
+                db.commit()
+                raise AuthenticationRateLimited(throttle["blocked_until"] - current)
+            if current - throttle["window_started_at"] < 900 and not throttle["blocked_until"]:
+                failures = throttle["failure_count"]
+                window_started_at = throttle["window_started_at"]
         try:
             _password_hasher.verify(owner["password_hash"], password)
         except (VerifyMismatchError, VerificationError, InvalidHashError, TypeError):
-            raise AuthenticationFailed("Invalid credentials") from None
+            failures += 1
+            blocked_until = current + 300 if failures >= 5 else 0
+            db.execute(
+                """INSERT INTO auth_login_throttles
+                   (peer_hash,window_started_at,failure_count,blocked_until)
+                   VALUES(?,?,?,?)
+                   ON CONFLICT(peer_hash) DO UPDATE SET
+                     window_started_at=excluded.window_started_at,
+                     failure_count=excluded.failure_count,
+                     blocked_until=excluded.blocked_until""",
+                (peer_hash, window_started_at, failures, blocked_until),
+            )
+            db.commit()
+            if blocked_until:
+                raise AuthenticationRateLimited(blocked_until - current)
+            raise AuthenticationFailed("Invalid credentials")
+        db.execute("DELETE FROM auth_login_throttles WHERE peer_hash=?", (peer_hash,))
         if _password_hasher.check_needs_rehash(owner["password_hash"]):
             db.execute(
                 "UPDATE owners SET password_hash=?,updated_at=?,version=version+1 WHERE owner_id=?",
