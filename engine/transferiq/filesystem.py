@@ -6,6 +6,7 @@ no-follow traversal (POSIX platforms only for this first adapter).
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -182,6 +183,151 @@ def register_root(owner_id: str, display_name: str, selected_path: str | os.Path
         db.close()
     return {"root_id": root_id, "display_name": display_name.strip(),
             "permissions": dict(permissions), "created_at": now}
+
+
+def create_root_selection(owner_id: str, selected_path: str | os.PathLike, *,
+                         path=None, now: int | None = None) -> dict:
+    """Create a five-minute opaque capability for a path chosen by the OS picker."""
+    _require_posix()
+    if not isinstance(owner_id, str) or not owner_id:
+        raise ValueError("Invalid owner")
+    candidate = Path(selected_path).expanduser()
+    if not candidate.is_absolute():
+        raise ValueError("Selected root must be an absolute path")
+    canonical = str(candidate.resolve(strict=True))
+    try:
+        fd = _open_absolute_directory(canonical)
+    except OSError as exc:
+        raise ValueError("Selected root is not an accessible directory") from exc
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISDIR(info.st_mode):
+            raise ValueError("Selected root is not a directory")
+        device_id, inode_id = info.st_dev, info.st_ino
+    finally:
+        os.close(fd)
+
+    handle = secrets.token_urlsafe(32)
+    selection_hash = hashlib.sha256(handle.encode("utf-8")).hexdigest()
+    current = int(time.time()) if now is None else now
+    expires_at = current + 300
+    db = connect(path)
+    try:
+        db.execute("BEGIN IMMEDIATE")
+        if db.execute("SELECT 1 FROM owners WHERE owner_id=?", (owner_id,)).fetchone() is None:
+            raise ValueError("Owner not found")
+        db.execute(
+            "DELETE FROM filesystem_root_selections WHERE expires_at<=? OR "
+            "(consumed_at IS NOT NULL AND consumed_at<?)",
+            (current, current - 86400),
+        )
+        db.execute(
+            """INSERT INTO filesystem_root_selections
+               (selection_hash,owner_id,canonical_path,device_id,inode_id,created_at,expires_at)
+               VALUES(?,?,?,?,?,?,?)""",
+            (selection_hash, owner_id, canonical, device_id, inode_id, current, expires_at),
+        )
+        db.commit()
+    except Exception:
+        if db.in_transaction:
+            db.rollback()
+        raise
+    finally:
+        db.close()
+    return {
+        "selection_handle": handle,
+        "display_name": Path(canonical).name or "Selected folder",
+        "expires_at": expires_at,
+    }
+
+
+def consume_root_selection(owner_id: str, selection_handle: str, display_name: str,
+                           permissions: list[str], *, path=None,
+                           now: int | None = None) -> dict:
+    """Consume a picker capability once and atomically create the root grant."""
+    allowed = {"browse", "read", "write", "rename", "delete"}
+    if (not isinstance(selection_handle, str) or len(selection_handle) < 40
+            or len(selection_handle) > 128):
+        raise ValueError("Invalid or expired folder selection")
+    if (not isinstance(display_name, str) or not display_name.strip()
+            or len(display_name.strip()) > 120):
+        raise ValueError("Invalid root display name")
+    if (not isinstance(permissions, list) or not permissions
+            or len(set(permissions)) != len(permissions)
+            or set(permissions) - allowed or "browse" not in permissions
+            or not ({"read", "write"} & set(permissions))):
+        raise ValueError("Invalid root permissions")
+    internal_permissions = {
+        "list": "browse" in permissions,
+        "read": "read" in permissions,
+        "create": "write" in permissions,
+        "rename": "rename" in permissions,
+        "delete": "delete" in permissions,
+    }
+    if internal_permissions["create"] and not internal_permissions["rename"]:
+        raise ValueError("Write access also requires rename permission for safe staging")
+    current = int(time.time()) if now is None else now
+    selection_hash = hashlib.sha256(selection_handle.encode("utf-8")).hexdigest()
+    db = connect(path)
+    try:
+        db.execute("BEGIN IMMEDIATE")
+        selection = db.execute(
+            """SELECT canonical_path,device_id,inode_id,expires_at,consumed_at
+               FROM filesystem_root_selections
+               WHERE selection_hash=? AND owner_id=?""",
+            (selection_hash, owner_id),
+        ).fetchone()
+        if (selection is None or selection["consumed_at"] is not None
+                or selection["expires_at"] <= current):
+            raise ValueError("Invalid, expired or already-used folder selection")
+        try:
+            fd = _open_absolute_directory(selection["canonical_path"])
+        except (OSError, ValueError) as exc:
+            raise RootNotFound("Selected folder is no longer available") from exc
+        try:
+            info = os.fstat(fd)
+            if (info.st_dev != selection["device_id"]
+                    or info.st_ino != selection["inode_id"]):
+                raise RootNotFound("Selected folder changed; choose it again")
+        finally:
+            os.close(fd)
+
+        root_id = str(uuid.uuid4())
+        root_ref = secrets.token_urlsafe(32)
+        now_value = current
+        db.execute(
+            """UPDATE filesystem_root_selections SET consumed_at=?
+               WHERE selection_hash=? AND owner_id=? AND consumed_at IS NULL""",
+            (now_value, selection_hash, owner_id),
+        )
+        if db.execute("SELECT changes()").fetchone()[0] != 1:
+            raise ValueError("Folder selection has already been used")
+        db.execute(
+            """INSERT INTO filesystem_roots
+               (root_id,owner_id,display_name,engine_path_ref,permissions_json,created_at,updated_at)
+               VALUES(?,?,?,?,?,?,?)""",
+            (root_id, owner_id, display_name.strip(), root_ref,
+             json.dumps(internal_permissions, separators=(",", ":"), sort_keys=True),
+             now_value, now_value),
+        )
+        db.execute(
+            """INSERT INTO filesystem_root_bindings
+               (root_id,owner_id,canonical_path,device_id,inode_id,created_at)
+               VALUES(?,?,?,?,?,?)""",
+            (root_id, owner_id, selection["canonical_path"],
+             selection["device_id"], selection["inode_id"], now_value),
+        )
+        db.commit()
+        return {
+            "root_id": root_id, "display_name": display_name.strip(),
+            "permissions": internal_permissions, "created_at": now_value,
+        }
+    except Exception:
+        if db.in_transaction:
+            db.rollback()
+        raise
+    finally:
+        db.close()
 
 
 def _root_record(owner_id: str, root_id: str, required_permission: str, db_path=None):
