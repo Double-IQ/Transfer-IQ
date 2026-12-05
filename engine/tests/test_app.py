@@ -104,6 +104,46 @@ def test_transfer_creation_requires_https():
     assert response.json()["error"]["message"] == "HTTPS is required for transfer creation"
 
 
+def test_local_setup_proof_is_only_delivered_to_same_origin_loopback(tmp_path, monkeypatch):
+    from transferiq.database import apply_migrations
+    from transferiq import auth
+    db_path = tmp_path / "local-setup.sqlite3"
+    apply_migrations(db_path)
+    monkeypatch.setattr(auth, "connect", lambda path=None: __import__(
+        "transferiq.database", fromlist=["connect"]
+    ).connect(db_path))
+    local_client = TestClient(
+        app, base_url="http://localhost:8765", client=("127.0.0.1", 50123)
+    )
+    response = local_client.post(
+        "/api/v1/auth/local-setup-proof",
+        headers={"Origin": "http://localhost:8765", "Sec-Fetch-Site": "same-origin"},
+    )
+    assert response.status_code == 200
+    assert len(response.json()["data"]["setup_proof"]) == 43
+    assert response.headers["cache-control"] == "no-store"
+
+
+def test_local_setup_proof_rejects_cross_origin_and_remote_clients():
+    cross_origin = TestClient(
+        app, base_url="http://localhost:8765", client=("127.0.0.1", 50123)
+    )
+    response = cross_origin.post(
+        "/api/v1/auth/local-setup-proof",
+        headers={"Origin": "http://attacker.example", "Sec-Fetch-Site": "cross-site"},
+    )
+    assert response.status_code == 403
+
+    remote = TestClient(
+        app, base_url="http://localhost:8765", client=("192.0.2.10", 50123)
+    )
+    response = remote.post(
+        "/api/v1/auth/local-setup-proof",
+        headers={"Origin": "http://localhost:8765"},
+    )
+    assert response.status_code == 403
+
+
 def test_local_root_routes_require_authenticated_https_session():
     secure_client = TestClient(app, base_url="https://testserver")
     response = secure_client.get("/api/v1/files/roots")
