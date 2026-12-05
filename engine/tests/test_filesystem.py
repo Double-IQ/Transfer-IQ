@@ -48,10 +48,8 @@ def test_native_folder_selection_handle_is_owner_bound_single_use_and_expires(tm
         ["browse", "read", "write", "rename"], path=db_path, now=10_001,
     )
     assert root["display_name"] == "Selected"
-    assert root["permissions"] == {
-        "list": True, "read": True, "create": True,
-        "rename": True, "delete": False,
-    }
+    assert set(root["permissions"]) == {"list", "read", "create", "rename"}
+    assert "delete" not in root["permissions"]
     with pytest.raises(ValueError, match="Invalid, expired or already-used"):
         consume_root_selection(
             owner, selection["selection_handle"], "Selected",
