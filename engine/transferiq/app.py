@@ -20,7 +20,7 @@ from . import auth, connections, protocols, vault, transfers, filesystem, worker
 ROOT = Path(__file__).resolve().parents[2]
 WEB = ROOT
 API = "/api/v1"
-SESSION_COOKIE = "transferiq_session"
+SESSION_COOKIE = "__Host-tq_session"
 CSRF_COOKIE = "transferiq_csrf"
 COOKIE_MAX_AGE = 43200
 
