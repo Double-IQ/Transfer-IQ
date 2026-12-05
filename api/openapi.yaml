@@ -936,7 +936,7 @@ components:
     sessionCookie:
       type: apiKey
       in: cookie
-      name: transferiq_session
+      name: __Host-tq_session
       description: Opaque HttpOnly session cookie; raw token is never returned in JSON.
     csrfHeader:
       type: apiKey
@@ -963,7 +963,7 @@ components:
       required: true
       description: |
         Uniform cookie profile for both deployments. The cookie is named
-        transferiq_session and is HttpOnly, Secure, SameSite=Strict, Path=/,
+        __Host-tq_session and is HttpOnly, Secure, SameSite=Strict, Path=/,
         host-only (no Domain attribute), and expires according to the server's
         idle and absolute session limits. Remote mode requires HTTPS with a
         valid certificate. Desktop-local mode also requires a trusted HTTPS
