@@ -1318,7 +1318,6 @@ components:
             selection_handle: { type: string, minLength: 32, maxLength: 512 }
             display_name: { type: string, minLength: 1, maxLength: 120 }
             expires_at: { type: string, format: date-time }
-          required: [selection_handle, display_name, expires_at]
         meta: { $ref: '#/components/schemas/ResponseMeta' }
       required: [data, meta]
     RootCreateRequest:
