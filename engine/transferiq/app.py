@@ -438,7 +438,7 @@ async def browse_remote_route(connection_id: str, request: Request, path: str = 
 
 
 
-@app.post(API + "/files/roots/select")
+@app.post(API + "/files/roots")
 async def select_local_root_route(request: Request):
     """Open a local OS folder picker; never accept a filesystem path from the client."""
     if request.url.hostname != "localhost" or not _secure_request(request):
