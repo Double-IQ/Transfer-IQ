@@ -491,6 +491,24 @@ async def list_local_roots_route(request: Request):
     return JSONResponse({"data": rows, "meta": _meta()})
 
 
+@app.delete(API + "/files/roots/{root_id}")
+async def disable_local_root_route(root_id: str, request: Request):
+    if not _secure_request(request):
+        return _error("HTTPS is required for local filesystem access", 400)
+    _, session = _session(request)
+    if session is None:
+        return _error("Authentication required", 401)
+    if not _csrf_valid(request):
+        return _error("CSRF validation failed", 403)
+    try:
+        disabled = filesystem.disable_root(session["owner_id"], root_id)
+    except Exception:
+        return _error("Unable to revoke local folder access", 500)
+    if not disabled:
+        return _error("Local root not found or already revoked", 404)
+    return Response(status_code=204)
+
+
 @app.get(API + "/files/local/{root_id}")
 async def browse_local_root_route(root_id: str, request: Request, path: str = "."):
     if not _secure_request(request):
