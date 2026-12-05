@@ -5,6 +5,7 @@ out-of-band; no unauthenticated endpoint reveals or issues that capability.
 """
 from contextlib import asynccontextmanager
 from pathlib import Path
+import ipaddress
 import os
 import secrets
 import uuid
@@ -50,7 +51,23 @@ def _error(detail: str, status: int):
 
 
 def _secure_request(request: Request) -> bool:
-    return request.url.scheme == "https"
+    """Accept HTTPS remotely and the browser-trustworthy localhost origin locally.
+
+    The local exception is deliberately narrow: exact localhost hostname,
+    plain HTTP only, and a loopback TCP peer. This supports a same-origin
+    local PWA without treating arbitrary HTTP hosts or LAN clients as trusted.
+    """
+    if request.url.scheme == "https":
+        return True
+    if request.url.scheme != "http" or request.url.hostname != "localhost":
+        return False
+    client = request.client
+    if client is None:
+        return False
+    try:
+        return ipaddress.ip_address(client.host).is_loopback
+    except ValueError:
+        return False
 
 
 def _set_auth_cookies(response: Response, token: str):
