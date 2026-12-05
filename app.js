@@ -58,7 +58,7 @@
         if(confirmation===null)return false;
         if(password!==confirmation){alert("The passwords do not match.");return false;}
         await api("/auth/setup",{method:"POST",body:JSON.stringify({setup_proof:bootstrap.data.setup_proof,password,display_name})});
-        authenticated=true;return true;
+        authenticated=true;updateTransferActions();return true;
       }catch(e){
         if(!/Owner setup is already complete/.test(e.message))throw e;
       }
@@ -66,7 +66,7 @@
     const password=prompt("TransferIQ engine login password:");
     if(password===null)return false;
     await api("/auth/login",{method:"POST",body:JSON.stringify({password})});
-    authenticated=true;return true;
+    authenticated=true;updateTransferActions();return true;
   }
   function protocolValue(){return $("protocol").value==="FTP"?"ftp":$("protocol").value==="FTPS"?"ftps_explicit":"sftp";}
   function renderProfiles(){
