@@ -216,6 +216,78 @@ def test_local_setup_proof_rejects_cross_origin_and_remote_clients():
     assert response.status_code == 403
 
 
+def test_native_folder_selection_creates_private_opaque_root(tmp_path, monkeypatch):
+    from transferiq import auth, filesystem
+    from transferiq.database import apply_migrations, connect as db_connect
+
+    db_path = tmp_path / "native-picker.sqlite3"
+    apply_migrations(db_path)
+    monkeypatch.setattr(auth, "connect", lambda path=None: db_connect(db_path))
+    monkeypatch.setattr(filesystem, "connect", lambda path=None: db_connect(db_path))
+    selected = tmp_path / "My Documents"
+    selected.mkdir()
+    monkeypatch.setattr(filesystem, "select_directory", lambda: str(selected))
+
+    local_client = TestClient(
+        app, base_url="http://localhost:8765", client=("127.0.0.1", 50123)
+    )
+    proof = auth.issue_setup_proof()
+    setup = local_client.post(
+        "/api/v1/auth/setup",
+        json={"setup_proof": proof, "password": "a-long-owner-password",
+              "display_name": "Local Owner"},
+    )
+    assert setup.status_code == 201
+    csrf = local_client.cookies.get("transferiq_csrf")
+    headers = {"Origin": "http://localhost:8765", "X-CSRF-Token": csrf}
+    response = local_client.post(
+        "/api/v1/files/roots/select", json={}, headers=headers
+    )
+    assert response.status_code == 201
+    root = response.json()["data"]
+    assert root["display_name"] == "My Documents"
+    assert set(root["permissions"]) == {"list", "read", "create", "rename"}
+    assert "canonical_path" not in root
+    assert str(selected) not in response.text
+
+    listed = local_client.get("/api/v1/files/roots")
+    assert listed.status_code == 200
+    assert listed.json()["data"][0]["id"] == root["root_id"]
+
+
+def test_native_folder_selection_never_accepts_a_browser_path(tmp_path, monkeypatch):
+    from transferiq import auth
+    from transferiq.database import apply_migrations, connect as db_connect
+
+    db_path = tmp_path / "no-browser-path.sqlite3"
+    apply_migrations(db_path)
+    monkeypatch.setattr(auth, "connect", lambda path=None: db_connect(db_path))
+    proof = auth.issue_setup_proof()
+    auth.setup_owner(proof, "a-long-owner-password")
+    picker_calls = []
+    from transferiq import filesystem
+    monkeypatch.setattr(filesystem, "select_directory", lambda: picker_calls.append(True))
+    local_client = TestClient(
+        app, base_url="http://localhost:8765", client=("127.0.0.1", 50123)
+    )
+    # Auth setup is performed directly above; create a session via the login route.
+    login = local_client.post(
+        "/api/v1/auth/login", json={"password": "a-long-owner-password"}
+    )
+    assert login.status_code == 200
+    headers = {
+        "Origin": "http://localhost:8765",
+        "X-CSRF-Token": local_client.cookies.get("transferiq_csrf"),
+    }
+    response = local_client.post(
+        "/api/v1/files/roots/select",
+        json={"path": str(tmp_path)},
+        headers=headers,
+    )
+    assert response.status_code == 422
+    assert picker_calls == []
+
+
 def test_local_root_routes_require_authenticated_https_session():
     secure_client = TestClient(app, base_url="https://testserver")
     response = secure_client.get("/api/v1/files/roots")
