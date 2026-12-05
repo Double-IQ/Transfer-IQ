@@ -6,6 +6,7 @@ through a same-origin localhost bootstrap route. Remote setup remains out-of-ban
 """
 from contextlib import asynccontextmanager
 from pathlib import Path
+import sys
 import ipaddress
 import os
 import secrets
@@ -18,7 +19,7 @@ from starlette.concurrency import run_in_threadpool
 from .database import apply_migrations, connect
 from . import auth, connections, protocols, vault, transfers, filesystem, worker_runtime, worker_supervisor
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parents[2]))
 WEB = ROOT
 API = "/api/v1"
 SESSION_COOKIE = "__Host-tq_session"
@@ -622,6 +623,36 @@ async def assets(asset_path: str):
     return FileResponse(candidate)
 
 
-if __name__ == "__main__":
+def main() -> None:
+    """Launch the loopback-only engine and open its local PWA when ready."""
+    import threading
+    import time
+    import urllib.request
+    import webbrowser
     import uvicorn
-    uvicorn.run("transferiq.app:app", host="127.0.0.1", port=8765, reload=False)
+
+    host = "127.0.0.1"
+    port = int(os.environ.get("TRANSFERIQ_PORT", "8765"))
+
+    def open_browser_when_ready() -> None:
+        if os.environ.get("TRANSFERIQ_NO_BROWSER", "").strip().lower() in {"1", "true", "yes"}:
+            return
+        url = f"http://localhost:{port}"
+        deadline = time.monotonic() + 30
+        while time.monotonic() < deadline:
+            try:
+                with urllib.request.urlopen(url + "/api/health", timeout=0.5):
+                    pass
+                webbrowser.open(url)
+                return
+            except Exception:
+                time.sleep(0.25)
+
+    threading.Thread(
+        target=open_browser_when_ready, name="transferiq-browser-launch", daemon=True
+    ).start()
+    uvicorn.run(app, host=host, port=port, reload=False)
+
+
+if __name__ == "__main__":
+    main()
