@@ -464,6 +464,11 @@ paths:
       responses:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '200':
+          description: User cancelled the native folder picker; no grant was created.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RootSelectionResponse' }
         '201':
           description: Native selection handle issued; no filesystem grant has yet been created.
           content:
