@@ -124,6 +124,32 @@ def test_local_setup_proof_is_only_delivered_to_same_origin_loopback(tmp_path, m
     assert response.headers["cache-control"] == "no-store"
 
 
+def test_localhost_first_run_setup_creates_owner_with_secure_cookies(tmp_path, monkeypatch):
+    from transferiq import auth
+    from transferiq.database import apply_migrations, connect as db_connect
+    db_path = tmp_path / "first-run.sqlite3"
+    apply_migrations(db_path)
+    monkeypatch.setattr(auth, "connect", lambda path=None: db_connect(db_path))
+    local_client = TestClient(
+        app, base_url="http://localhost:8765", client=("127.0.0.1", 50123)
+    )
+    proof_response = local_client.post(
+        "/api/v1/auth/local-setup-proof",
+        headers={"Origin": "http://localhost:8765", "Sec-Fetch-Site": "same-origin"},
+    )
+    assert proof_response.status_code == 200
+    proof = proof_response.json()["data"]["setup_proof"]
+    setup_response = local_client.post(
+        "/api/v1/auth/setup",
+        json={"setup_proof": proof, "password": "a-long-owner-password",
+              "display_name": "Local Owner"},
+    )
+    assert setup_response.status_code == 201
+    cookies = setup_response.headers.get_list("set-cookie")
+    assert any(value.startswith("transferiq_session=") and "HttpOnly" in value and "Secure" in value for value in cookies)
+    assert any(value.startswith("transferiq_csrf=") and "Secure" in value for value in cookies)
+
+
 def test_local_setup_proof_is_disabled_after_owner_creation(tmp_path, monkeypatch):
     from transferiq import auth
     from transferiq.database import apply_migrations, connect as db_connect
