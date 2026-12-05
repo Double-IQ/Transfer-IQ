@@ -175,7 +175,7 @@
         permissions:["browse","read","write","rename"]
       })});
       await refreshLocalRoots();
-      await browseLocal(result.data.root_id,".");
+      await browseLocal(result.data.id,".");
     }catch(e){showLocalMessage("Could not add folder",e.message);}
     finally{button.disabled=location.hostname!=="localhost";}
   }
