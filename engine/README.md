@@ -22,7 +22,7 @@ The database is stored in the user's application-data directory, or under `TRANS
 
 ## Implemented
 
-- Owner setup/login/session primitives, Argon2 password hashing, opaque session tokens and CSRF protection.
+- Owner setup/login/session primitives, Argon2 password hashing, opaque `__Host-` session cookies, CSRF protection and persistent per-peer login throttling (five failures per 15-minute window trigger a five-minute cooldown).
 - Owner-scoped connection profile and credential APIs; secrets are stored in the OS keyring, not SQLite.
 - FTP, explicit FTPS and SFTP connection tests and remote directory listing, with TLS validation, strict SSH known-hosts checking, DNS screening and pinned connections.
 - POSIX local filesystem roots with opaque IDs, descriptor-based no-follow traversal, owner scoping and revocation.
@@ -45,4 +45,4 @@ The database is stored in the user's application-data directory, or under `TRANS
 - Native folder picker/first-run pairing and secure Windows/macOS filesystem adapters remain outstanding; the current local filesystem adapter is POSIX-only.
 - SSH host-key enrollment UX and end-user installation/upgrade flows remain outstanding.
 
-The health endpoint intentionally continues to report transfers unavailable until the complete supported worker lifecycle and transfer capabilities are integrated and validated.
+The health endpoint intentionally continues to report transfers unavailable until the complete supported worker lifecycle and transfer capabilities are integrated and validated. The engine regression suite currently passes 89 tests; one upstream Starlette/AnyIO deprecation warning remains.
