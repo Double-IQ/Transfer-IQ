@@ -260,6 +260,22 @@ def test_native_folder_selection_creates_private_opaque_root(tmp_path, monkeypat
     assert listed.status_code == 200
     assert listed.json()["data"][0]["id"] == root["root_id"]
 
+    revoked = local_client.delete(
+        "/api/v1/files/roots/" + root["root_id"], headers=headers
+    )
+    assert revoked.status_code == 204
+    after_revoke = local_client.get(
+        "/api/v1/files/roots",
+        headers={"Cookie": f"__Host-tq_session={session_cookie}; transferiq_csrf={csrf}"},
+    )
+    assert after_revoke.status_code == 200
+    assert after_revoke.json()["data"] == []
+    unavailable = local_client.get(
+        "/api/v1/files/local/" + root["root_id"],
+        headers={"Cookie": f"__Host-tq_session={session_cookie}; transferiq_csrf={csrf}"},
+    )
+    assert unavailable.status_code == 404
+
 
 def test_native_folder_picker_is_unavailable_to_remote_https_hosts():
     remote_client = TestClient(
