@@ -22,7 +22,7 @@ Implemented and tested:
 - OS credential-vault storage; credentials are not returned by profile APIs or stored in ordinary SQLite fields.
 - Durable transfer queue creation, listing and retrieval, with owner-scoped endpoints and validated local/remote endpoints.
 - Atomic worker job claims, hashed one-time lease tokens, heartbeat fencing and conservative expiry handling. Expired workers are revoked and jobs require reconciliation rather than being blindly replayed.
-- Engine-owned local root bindings. Public APIs expose opaque root IDs and safe metadata only; absolute paths remain in the private engine database.
+- Engine-owned local root bindings. Public APIs expose opaque root IDs and safe metadata only; absolute paths remain in the private engine database. The localhost PWA can now open a native OS folder picker and register the selected folder with list/read/create/rename permissions (no delete); remote callers and browser-supplied paths are rejected.
 - POSIX local filesystem browsing and file opening through directory descriptors with no-follow traversal, root inode checks, owner/permission checks and revocable grants.
 - Same-directory private local staging files, fsync and atomic local finalisation with ask, skip, overwrite and rename conflict policies.
 - A remote-to-local download executor with staged writes, byte progress, size verification and safe local finalisation.
