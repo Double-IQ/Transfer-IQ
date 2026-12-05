@@ -6,6 +6,7 @@ on:
     branches: [main]
     paths:
       - "engine/**"
+      - "database/migrations/**"
       - "index.html"
       - "styles.css"
       - "app.js"
