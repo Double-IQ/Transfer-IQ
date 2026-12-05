@@ -17,7 +17,7 @@
 The responsive PWA and FastAPI engine now have authenticated connection-profile workflows, secure remote browsing, durable transfer jobs, a standalone queue-worker loop, and first-pass staged upload/download execution. SQLite uses restrictive local permissions, WAL mode, foreign-key enforcement and checksum-verified migrations.
 
 Implemented and tested:
-- Owner authentication, HTTPS-only session handling, CSRF checks and owner-scoped connection profile APIs.
+- Owner authentication, HTTPS for remote protected sessions, tightly scoped same-origin localhost access for local mode, CSRF checks and owner-scoped connection profile APIs.
 - FTP, explicit FTPS and SFTP directory browsing with outbound destination screening, address pinning, system TLS trust and strict SSH known-hosts validation.
 - OS credential-vault storage; credentials are not returned by profile APIs or stored in ordinary SQLite fields.
 - Durable transfer queue creation, listing and retrieval, with owner-scoped endpoints and validated local/remote endpoints.
@@ -41,7 +41,7 @@ The latest verified GitHub Actions run completed successfully: **80 tests passed
 - Checksum verification, robust pause/resume/cancel/retry, complete restart reconciliation and safe, user-directed staging cleanup are not yet implemented. Staging locators are currently read-only inspection metadata.
 - The trusted native OS folder-picker and first-run local pairing flow are not integrated. Root registration currently exists as an internal trusted provisioning helper; the API does not accept arbitrary absolute paths from the browser.
 - The secure local filesystem adapter currently targets POSIX directory-descriptor semantics. Windows and macOS-specific adapters and real-device validation remain outstanding.
-- Protected engine APIs require HTTPS. Local HTTPS certificate provisioning/trust and the polished first-run setup flow remain unresolved, so the app should not yet be treated as ready for normal end-user operation.
+- Remote protected APIs require HTTPS. Local mode accepts only the browser-trustworthy `http://localhost` origin from loopback peers; arbitrary HTTP hosts and LAN clients remain blocked. A same-origin local first-run proof bootstrap is implemented. Remote first-owner setup proof delivery and the polished installation/pairing flow remain outstanding, so the app is not yet ready for normal end-user operation.
 - Automated tests use controlled/fake protocol peers. Real FTP, FTPS and SFTP server interoperability, cross-platform end-to-end validation and release packaging remain outstanding.
 
 Next implementation priorities are FTP/FTPS server-specific safe promotion, user-directed staging inspection/cleanup, host-level worker installation/startup, trusted local folder selection/pairing, cross-platform filesystem adapters, HTTPS provisioning, and real-server end-to-end validation. Keep transfer capability reporting disabled until those paths are genuinely operational.
