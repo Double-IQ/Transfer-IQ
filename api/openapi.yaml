@@ -483,10 +483,12 @@ paths:
       description: |
         Local desktop mode only. The request must originate from the exact
         localhost application and a loopback peer, with a valid owner session
-        and CSRF token. The engine opens its native OS directory picker; the
-        selected absolute path never comes from the browser and is never
-        returned. The initial grant allows list/read/create/rename but not
-        delete. Remote-engine deployments cannot use this endpoint.
+        and CSRF token. The selection_handle must be a short-lived, single-use
+        capability previously issued by the native folder-picker endpoint and
+        bound to this owner. Browser-supplied absolute paths are never accepted.
+        Permissions are explicit and least-privilege; write access requires
+        rename access for safe staging. Remote-engine deployments cannot use
+        this endpoint.
       requestBody:
         required: true
         content:
@@ -500,6 +502,38 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/RootResponse' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '501':
+          description: Native picker or secure local filesystem adapter unavailable.
+  /files/roots/selection:
+    post:
+      tags: [Files]
+      operationId: createFilesystemRootSelection
+      summary: Open the native OS folder picker and issue a temporary selection handle
+      x-transferiq-access: local-engine-interactive-owner-session
+      security: [{ sessionCookie: [], csrfHeader: [] }]
+      description: |
+        Local desktop mode only. The request must originate from the exact
+        localhost application and a loopback peer, with a valid owner session
+        and CSRF token. The engine opens its native OS directory picker.
+        The selected absolute path never comes from the browser and is never
+        returned. The resulting 256-bit opaque selection handle is bound to
+        the owner, expires after five minutes and can be consumed once.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              maxProperties: 0
+      responses:
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '201':
+          description: Native selection handle issued; no filesystem grant has yet been created.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RootSelectionResponse' }
         '501':
           description: Native picker or secure local filesystem adapter unavailable.
   /files/roots/{root_id}:
@@ -1290,8 +1324,33 @@ components:
     RootCreateRequest:
       type: object
       additionalProperties: false
-      description: Empty request. The native OS picker supplies the selected directory directly to the engine.
-      maxProperties: 0
+      properties:
+        display_name: { type: string, minLength: 1, maxLength: 120 }
+        selection_handle:
+          type: string
+          minLength: 43
+          maxLength: 128
+          writeOnly: true
+          description: Short-lived 256-bit opaque handle issued by the native picker, bound to the owner and consumed once.
+        permissions:
+          type: array
+          minItems: 2
+          uniqueItems: true
+          items: { type: string, enum: [browse, read, write, rename, delete] }
+      required: [display_name, selection_handle, permissions]
+    RootSelectionResponse:
+      type: object
+      properties:
+        data:
+          type: object
+          properties:
+            selection_handle: { type: string, minLength: 43, maxLength: 128 }
+            display_name: { type: string }
+            expires_at: { type: integer }
+            cancelled: { type: boolean }
+          required: [selection_handle, display_name, expires_at]
+        meta: { $ref: '#/components/schemas/ResponseMeta' }
+      required: [data, meta]
     RootPatchRequest:
       type: object
       additionalProperties: false
