@@ -30,7 +30,7 @@ The database is stored in the user's application-data directory, or under `TRANS
 - Durable owner-scoped transfer queue, attempt records, byte progress and fenced worker leases.
 - Remote-to-local download execution with local staging, size verification and explicit attention states for conflicts or failures.
 - First-pass local-to-remote upload execution through unique remote staging files and source-stability checks. SFTP supports conflict-aware promotion (ask, skip, rename, atomic overwrite where the server supports the POSIX rename extension). FTP/FTPS uploads are staged but final promotion deliberately fails closed.
-- Standalone queue worker service. A renewable singleton database lease prevents two worker processes using the same data directory from competing; the engine health endpoint reports worker liveness and last heartbeat. It claims the oldest queued job across both directions, preventing either direction from being starved:
+- API-managed embedded queue worker starts by default and stops during graceful application shutdown. A renewable singleton database lease prevents duplicate workers, and `/api/health` reports worker liveness and its last heartbeat. Set `TRANSFERIQ_WORKER_ENABLED=0` to disable the embedded worker when deliberately running the standalone service. The standalone service claims the oldest queued job across both directions, preventing either direction from being starved:
   ```bash
   PYTHONPATH=engine python -m transferiq.worker_service
   ```
