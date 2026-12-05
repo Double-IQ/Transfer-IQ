@@ -25,7 +25,7 @@ hiddenimports += collect_submodules("keyring.backends")
 hiddenimports += collect_submodules("tkinter")
 
 engine_analysis = Analysis(
-    ["engine/transferiq/app.py"],
+    ["engine/run_engine.py"],
     pathex=[str(ROOT / "engine")],
     binaries=binaries,
     datas=datas,
