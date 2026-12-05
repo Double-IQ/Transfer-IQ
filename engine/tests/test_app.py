@@ -241,7 +241,7 @@ def test_native_folder_selection_creates_private_opaque_root(tmp_path, monkeypat
     csrf = local_client.cookies.get("transferiq_csrf")
     headers = {"Origin": "http://localhost:8765", "X-CSRF-Token": csrf}
     response = local_client.post(
-        "/api/v1/files/roots/select", json={}, headers=headers
+        "/api/v1/files/roots", json={}, headers=headers
     )
     assert response.status_code == 201
     root = response.json()["data"]
@@ -280,7 +280,7 @@ def test_native_folder_selection_never_accepts_a_browser_path(tmp_path, monkeypa
         "X-CSRF-Token": local_client.cookies.get("transferiq_csrf"),
     }
     response = local_client.post(
-        "/api/v1/files/roots/select",
+        "/api/v1/files/roots",
         json={"path": str(tmp_path)},
         headers=headers,
     )
