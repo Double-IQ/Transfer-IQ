@@ -115,11 +115,15 @@ def test_login_route_returns_retry_after_when_peer_is_throttled(tmp_path, monkey
     remote_client = TestClient(
         app, base_url="https://engine.example.test", client=("192.0.2.20", 50123)
     )
-    for _ in range(5):
+    for _ in range(4):
         response = remote_client.post(
             "/api/v1/auth/login", json={"password": "wrong-password"}
         )
         assert response.status_code == 401
+    limited = remote_client.post(
+        "/api/v1/auth/login", json={"password": "wrong-password"}
+    )
+    assert limited.status_code == 429
     limited = remote_client.post(
         "/api/v1/auth/login", json={"password": "a-long-owner-password"}
     )
