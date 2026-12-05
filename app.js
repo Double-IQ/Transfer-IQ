@@ -3,6 +3,8 @@
   const dialog = $("siteDialog");
   const sites = [];
   let authenticated = false;
+  let currentLocalRoot = null;
+  let currentLocalPath = ".";
   const API = "/api/v1";
   const pages = {
     transfer:["Transfer workspace","Connect to an engine to manage your files and transfers."],
@@ -23,6 +25,8 @@
       const data = await response.json();
       setEngine(true, "ENGINE ONLINE", data.service || "Local engine ready");
       $("engineDetail").textContent = data.capabilities?.connections ? "Authenticated engine ready" : "Engine online · secure setup/login required";
+      $("chooseFolder").disabled = location.hostname !== "localhost";
+      $("parentLocal").disabled = true;
     } catch (_) {
       setEngine(false, "ENGINE DISCONNECTED", "Start the TransferIQ engine to enable file operations");
     }
@@ -124,6 +128,68 @@
   function parentRemotePath(path){const clean=path.replace(/\\/+$/,"")||"/";if(clean==="/")return "/";const index=clean.lastIndexOf("/");return index<=0?"/":clean.slice(0,index);}
   function joinRemotePath(base,name){return (base==="/"?"":base.replace(/\\/+$/,""))+"/"+name;}
   function renderRemoteListing(listing){const container=$("remoteFiles");container.replaceChildren();currentRemotePath=listing.path||"/";$("remotePath").textContent=(currentSite()?.host||"")+":"+(currentSite()?.port||"")+currentRemotePath;$("parentRemote").disabled=currentRemotePath==="/";if(!listing.entries.length){showRemoteMessage("Directory is empty","No files or folders were returned by the server.");return;}listing.entries.forEach(entry=>{const row=document.createElement("div");row.className="file-row";const name=document.createElement("button");name.type="button";name.className="remote-entry-name";name.textContent=(entry.kind==="directory"?"▰  ":"▤  ")+entry.name;name.disabled=entry.kind!=="directory";if(entry.kind==="directory")name.addEventListener("click",()=>browseRemote(joinRemotePath(currentRemotePath,entry.name)));const size=document.createElement("span");size.className="file-size";size.textContent=entry.kind==="directory"?"Folder":entry.size_bytes==null?"—":formatBytes(entry.size_bytes);row.append(name,size);container.append(row);});}
+  function showLocalMessage(title, detail){
+    const container=$("localFiles");container.innerHTML="";
+    const state=document.createElement("div");state.className="empty-state";
+    const strong=document.createElement("strong");strong.textContent=title;
+    const paragraph=document.createElement("p");paragraph.textContent=detail;
+    state.append(strong,paragraph);container.append(state);
+  }
+  async function refreshLocalRoots(){
+    if(!await ensureLogin())return;
+    try{
+      const result=await api("/files/roots");
+      const roots=result.data||[];
+      const container=$("localFiles");container.innerHTML="";
+      if(!roots.length){showLocalMessage("No approved folders","Choose folder to grant TransferIQ access to a folder on this computer.");return;}
+      roots.forEach(root=>{
+        const row=document.createElement("div");row.className="file-row";
+        const open=document.createElement("button");open.type="button";open.className="remote-entry-name";
+        open.textContent="▰  "+root.display_name;open.addEventListener("click",()=>browseLocal(root.id,"."));
+        const details=document.createElement("span");details.className="file-size";details.textContent=root.permissions.join(" · ");
+        row.append(open,details);container.append(row);
+      });
+    }catch(e){showLocalMessage("Local folders unavailable",e.message);}
+  }
+  async function chooseLocalFolder(){
+    if(location.hostname!=="localhost"){showLocalMessage("Local engine required","Folder selection is available only when this app is opened from the local TransferIQ engine.");return;}
+    if(!window.confirm("TransferIQ will be able to list and read files, and create or rename files inside the folder you choose. It will not be granted delete access. Continue to the folder picker?"))return;
+    if(!await ensureLogin())return;
+    const button=$("chooseFolder");button.disabled=true;
+    try{
+      const result=await api("/files/roots/select",{method:"POST",body:"{}"});
+      if(result.data?.cancelled){showLocalMessage("Folder selection cancelled","No folder access was granted.");return;}
+      await refreshLocalRoots();
+      await browseLocal(result.data.root_id,".");
+    }catch(e){showLocalMessage("Could not add folder",e.message);}
+    finally{button.disabled=location.hostname!=="localhost";}
+  }
+  async function browseLocal(rootId,path="."){
+    try{
+      if(!authenticated&&!await ensureLogin())return;
+      const result=await api("/files/local/"+encodeURIComponent(rootId)+"?path="+encodeURIComponent(path));
+      currentLocalRoot=rootId;currentLocalPath=result.data.path;
+      $("localPath").textContent=result.data.path==="."?"Approved folder":result.data.path;
+      $("parentLocal").disabled=result.data.path===".";
+      const container=$("localFiles");container.innerHTML="";
+      const entries=result.data.entries||[];
+      if(!entries.length){showLocalMessage("Folder is empty","There are no files or subfolders at this location.");return;}
+      entries.forEach(entry=>{
+        const row=document.createElement("div");row.className="file-row";
+        const name=document.createElement("button");name.type="button";name.className="remote-entry-name";
+        name.textContent=(entry.kind==="directory"?"▰  ":"▤  ")+entry.name;
+        name.disabled=entry.kind!=="directory";
+        if(entry.kind==="directory")name.addEventListener("click",()=>browseLocal(rootId,path==="."?entry.name:path+"/"+entry.name));
+        const size=document.createElement("span");size.className="file-size";
+        size.textContent=entry.kind==="directory"?"Folder":entry.size_bytes==null?"—":formatBytes(entry.size_bytes);
+        row.append(name,size);container.append(row);
+      });
+    }catch(e){showLocalMessage("Could not browse local folder",e.message);}
+  }
+  function parentLocalPath(path){
+    if(!path||path===".")return ".";
+    const parts=path.split("/");parts.pop();return parts.length?parts.join("/") : ".";
+  }
   function formatBytes(value){if(value<1024)return value+" B";const units=["KB","MB","GB","TB"];let n=value/1024,i=0;while(n>=1024&&i<units.length-1){n/=1024;i++;}return n.toFixed(1)+" "+units[i];}
   async function browseRemote(path=currentRemotePath){const site=currentSite();if(!site){showRemoteMessage("Choose a connection","Select a saved site first.");return;}$('refreshRemote').disabled=true;showRemoteMessage("Connecting…","Requesting a remote directory listing from the engine.");try{const result=await api("/connections/"+encodeURIComponent(site.id)+"/browse?path="+encodeURIComponent(path));renderRemoteListing(result.data);$("remotePath").textContent=site.host+":"+site.port+result.data.path;}catch(e){showRemoteMessage("Could not list remote files",e.message);}finally{$("refreshRemote").disabled=false;}}
   $("connectionSelect").addEventListener("change",()=>{currentRemotePath="/";$("parentRemote").disabled=true;const site=currentSite();$("refreshRemote").disabled=!site;$("testConnection").disabled=!site;if(site){$("remotePath").textContent=site.host+":"+site.port;showRemoteMessage("Ready to connect","Press Refresh to securely connect and load this server's directory.");}else{$("remotePath").textContent="Not connected";showRemoteMessage("No server connected","Choose a saved site and connect to view its remote files.");}});
@@ -138,6 +204,8 @@
     if(button.dataset.view==="sites")loadProfiles();\n    if(button.dataset.view==="queue"||button.dataset.view==="history")refreshQueue();
   }));
   $("chooseFiles").addEventListener("click",()=>{});
+  $("chooseFolder").addEventListener("click",chooseLocalFolder);
+  $("parentLocal").addEventListener("click",()=>{if(currentLocalRoot)browseLocal(currentLocalRoot,parentLocalPath(currentLocalPath));});
   $("settingsButton").addEventListener("click",()=>alert("Engine settings will be available as the authenticated engine workflow is completed."));
   checkEngine();
   window.setInterval(()=>{if(authenticated)refreshQueue();},5000);
