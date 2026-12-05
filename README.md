@@ -12,7 +12,7 @@
 ---
 
 
-## Immediate MVP implementation status — 2026-12-04
+## Immediate MVP implementation status — 2026-12-05
 
 The responsive PWA and FastAPI engine now have authenticated connection-profile workflows, secure remote browsing, durable transfer jobs, a standalone queue-worker loop, and first-pass staged upload/download execution. SQLite uses restrictive local permissions, WAL mode, foreign-key enforcement and checksum-verified migrations.
 
@@ -201,7 +201,7 @@ Research is a required project phase, not an informal activity. Record findings,
 
 ### Preliminary findings — PWA-to-local-engine communication (2026-12-01)
 
-**Research status:** P1.7–P1.11 researched at documentation level; P1.12 browser proof of concept not yet tested. These findings are provisional until the test matrix is run on real target browsers.
+**Research status:** P1.7–P1.11 researched at documentation level. The same-origin localhost transport and local first-owner bootstrap are now implemented in the application and covered by automated request-boundary tests. P1.12 is partially implemented; real browser/device validation, cookie persistence and WebSocket tests remain outstanding.
 
 #### Finding 1 — Localhost can be a secure origin
 
@@ -247,7 +247,7 @@ Build a deliberately small test system, not the product:
 6. Test allowed, denied, revoked, engine-stopped, engine-restarted, IPv4 and IPv6 cases.
 7. Record browser version, OS, installation mode, permission result, HTTP result, WebSocket result and console/network errors.
 
-**Provisional recommendation:** Implement and test same-origin local delivery first. Keep public-PWA-to-local-engine as a compatibility experiment, not an architectural dependency. If same-origin local delivery fails on a target browser, record the exact failure before selecting a certificate, native wrapper or other fallback.
+**Current implementation:** Local mode serves the PWA and API from one origin and accepts `http://localhost` only when the TCP peer is loopback. Session cookies retain the Secure attribute, and first-owner proof is delivered only to a same-origin localhost POST. Remote mode remains HTTPS-only. Keep public-PWA-to-localhost as a compatibility experiment, not an architectural dependency. Real browser validation must confirm Secure-cookie handling and same-origin behaviour before release.
 
 **Security warning:** A loopback listener is reachable by other local processes and may be targeted by hostile websites. Require a one-time pairing secret or equivalent strong bootstrap, short-lived sessions, strict Origin/Host validation, CSRF protection for state-changing HTTP requests, rate limits, and no unauthenticated file/transfer operations. Bind to loopback only unless a separate, explicitly secured LAN-access feature is approved.
 
@@ -2982,10 +2982,10 @@ Transfer-IQ/
 | P1.6 | Platform/browser capability matrix | RESEARCHING | Preliminary matrix added; device/version testing pending |
 | P1.7 | Secure-context requirements for localhost | RESEARCHING | Documentation reviewed; validate in browser PoC |
 | P1.8 | Origin controls, CORS and Local Network Access | RESEARCHING | Chrome/Edge and Firefox permission changes identified; validate versions |
-| P1.9 | Local HTTPS and certificate approaches | RESEARCHING | Same-origin loopback delivery is leading candidate; validate |
-| P1.10 | Engine discovery and first-time pairing | RESEARCHING | Security requirements drafted; pairing flow still to design/test |
+| P1.9 | Local HTTPS and certificate approaches | IN PROGRESS | Same-origin `http://localhost` local mode is implemented with loopback-peer checks; validate browsers/cookies on real devices |
+| P1.10 | Engine discovery and first-time pairing | IN PROGRESS | Same-origin local first-owner proof bootstrap implemented; remote provisioning and polished pairing remain |
 | P1.11 | Token/session and WebSocket protection | RESEARCHING | Security requirements drafted; implement in PoC |
-| P1.12 | Minimal browser proof of concept | IN PROGRESS | Prototype source committed under research/local-engine-poc; execution and browser matrix still outstanding |
+| P1.12 | Minimal browser proof of concept | IN PROGRESS | Local PWA/API now share localhost origin with first-run setup; real browser, cookie, restart and IPv4/IPv6 matrix still outstanding |
 | P1.13 | VPS/home-server/Docker comparison | RESEARCHING | Linux service primary, Docker optional; smoke test pending |
 | P1.14 | HTTPS/reverse proxy | RESEARCHING | Reverse proxy TLS termination recommended; validate deployment |
 | P1.15 | Startup/restart/health | RESEARCHING | systemd service and recovery requirements documented; test pending |
