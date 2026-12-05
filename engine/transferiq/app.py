@@ -163,7 +163,12 @@ async def login(request: Request):
         body = await request.json()
         if not isinstance(body, dict) or set(body) != {"password"}:
             return _error("Invalid login request", 422)
-        token, result = auth.login(body["password"])
+        peer_id = request.client.host if request.client is not None else "unknown"
+        token, result = auth.login(body["password"], peer_id=peer_id)
+    except auth.AuthenticationRateLimited as exc:
+        response = _error("Too many login attempts; try again later", 429)
+        response.headers["Retry-After"] = str(exc.retry_after)
+        return response
     except auth.AuthenticationFailed:
         return _error("Invalid credentials", 401)
     except (ValueError, TypeError):
