@@ -11,6 +11,8 @@ import os
 import re
 import secrets
 import stat
+import subprocess
+import sys
 import time
 import uuid
 from datetime import datetime, timezone
@@ -36,40 +38,47 @@ class FilesystemPickerUnavailable(FilesystemAccessError):
 
 
 def select_directory() -> str | None:
-    """Open a native directory chooser in the local engine's desktop session.
+    """Open a native directory chooser in an isolated local desktop process.
 
     The selected path is returned only to the engine process. It is never
-    accepted from or returned to the browser. This first picker adapter is
-    limited to POSIX desktop sessions supported by the secure filesystem
-    implementation.
+    accepted from or returned to the browser. A child process keeps GUI
+    toolkits on their own main thread and isolates the modal dialog from the
+    async API server.
     """
     _require_posix()
+    picker_script = (
+        "import json, tkinter as tk; "
+        "from tkinter import filedialog; "
+        "root=tk.Tk(); root.withdraw(); root.attributes('-topmost', True); "
+        "selected=filedialog.askdirectory(parent=root, "
+        "title='Choose a TransferIQ folder', mustexist=True); "
+        "root.destroy(); print(json.dumps(selected))"
+    )
     try:
-        import tkinter as tk
-        from tkinter import filedialog
-    except Exception as exc:
-        raise FilesystemPickerUnavailable(
-            "The native folder picker is unavailable; install the platform Tk support"
-        ) from exc
-    root = None
-    try:
-        root = tk.Tk()
-        root.withdraw()
-        root.attributes("-topmost", True)
-        selected = filedialog.askdirectory(
-            parent=root, title="Choose a TransferIQ folder", mustexist=True
+        result = subprocess.run(
+            [sys.executable, "-c", picker_script],
+            stdin=subprocess.DEVNULL, capture_output=True, text=True,
+            timeout=180, check=False,
         )
-        return str(selected) if selected else None
-    except Exception as exc:
+    except (OSError, subprocess.TimeoutExpired) as exc:
         raise FilesystemPickerUnavailable(
-            "The native folder picker could not open in this desktop session"
+            "The native folder picker could not start or timed out"
         ) from exc
-    finally:
-        if root is not None:
-            try:
-                root.destroy()
-            except Exception:
-                pass
+    if result.returncode != 0:
+        raise FilesystemPickerUnavailable(
+            "The native folder picker is unavailable in this desktop session"
+        )
+    try:
+        selected = json.loads(result.stdout.strip())
+    except (ValueError, TypeError) as exc:
+        raise FilesystemPickerUnavailable(
+            "The native folder picker returned an invalid selection"
+        ) from exc
+    if selected is None or selected == "":
+        return None
+    if not isinstance(selected, str):
+        raise FilesystemPickerUnavailable("The native folder picker returned an invalid selection")
+    return selected
 
 
 def _require_posix() -> None:
