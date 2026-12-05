@@ -17,7 +17,7 @@
 The responsive PWA and FastAPI engine now have authenticated connection-profile workflows, secure remote browsing, durable transfer jobs, a standalone queue-worker loop, and first-pass staged upload/download execution. SQLite uses restrictive local permissions, WAL mode, foreign-key enforcement and checksum-verified migrations.
 
 Implemented and tested:
-- Owner authentication, HTTPS for remote protected sessions, tightly scoped same-origin localhost access for local mode, CSRF checks and owner-scoped connection profile APIs.
+- Owner authentication, HTTPS for remote protected sessions, tightly scoped same-origin localhost access for local mode, CSRF checks, persistent per-peer login throttling and owner-scoped connection profile APIs.
 - FTP, explicit FTPS and SFTP directory browsing with outbound destination screening, address pinning, system TLS trust and strict SSH known-hosts validation.
 - OS credential-vault storage; credentials are not returned by profile APIs or stored in ordinary SQLite fields.
 - Durable transfer queue creation, listing and retrieval, with owner-scoped endpoints and validated local/remote endpoints.
@@ -33,7 +33,7 @@ Implemented and tested:
 - Unresolved transfers expose a validated, owner-scoped staging-file locator in the API; the queue UI labels it for inspection. No automatic stage promotion or deletion is performed.
 - Worker shutdown responds to SIGINT/SIGTERM and stops polling cleanly between jobs; a currently executing transfer remains lease-fenced and is reconciled conservatively if interrupted.
 
-The latest full engine regression run, after the localhost transport/setup and `__Host-` session-cookie changes, completed successfully: **87 tests passed**, with one non-blocking dependency deprecation warning. The dedicated engine-test workflow now runs on engine/API changes.
+The latest full engine regression run, including localhost setup, `__Host-` session cookies and persistent per-peer login throttling, completed successfully: **89 tests passed**, with one non-blocking dependency deprecation warning. Dedicated engine tests, PWA shell checks and OpenAPI/security-contract validation run through GitHub Actions.
 
 **Important implementation boundaries — not yet a finished transfer product:**
 - FTP/FTPS uploads are now streamed to unique hidden remote staging files, but promotion is deliberately blocked. Standard FTP RNFR/RNTO does not guarantee safe no-replace semantics across servers; the engine retains the staging file and marks the job for attention rather than risking replacement of an existing destination. A verified server-specific promotion adapter is still required.
