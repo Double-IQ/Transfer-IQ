@@ -147,7 +147,17 @@
         const open=document.createElement("button");open.type="button";open.className="remote-entry-name";
         open.textContent="▰  "+root.display_name;open.addEventListener("click",()=>browseLocal(root.id,"."));
         const details=document.createElement("span");details.className="file-size";details.textContent=root.permissions.join(" · ");
-        row.append(open,details);container.append(row);
+        const revoke=document.createElement("button");revoke.type="button";revoke.className="outline-button";revoke.textContent="Revoke";
+        revoke.addEventListener("click",async()=>{
+          if(!window.confirm("Revoke TransferIQ access to "+root.display_name+"? Existing transfers using this folder may need attention."))return;
+          revoke.disabled=true;
+          try{
+            await api("/files/roots/"+encodeURIComponent(root.id),{method:"DELETE"});
+            if(currentLocalRoot===root.id){currentLocalRoot=null;currentLocalPath="."; $("localPath").textContent="Browser-selected files";}
+            await refreshLocalRoots();
+          }catch(e){window.alert("Could not revoke folder access: "+e.message);revoke.disabled=false;}
+        });
+        row.append(open,details,revoke);container.append(row);
       });
     }catch(e){showLocalMessage("Local folders unavailable",e.message);}
   }
