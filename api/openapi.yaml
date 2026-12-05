@@ -1293,9 +1293,10 @@ components:
         data:
           type: object
           properties:
-            selection_handle: { type: string, minLength: 32, maxLength: 512 }
+            selection_handle: { type: string, minLength: 43, maxLength: 128 }
             display_name: { type: string, minLength: 1, maxLength: 120 }
-            expires_at: { type: string, format: date-time }
+            expires_at: { type: integer }
+            cancelled: { type: boolean }
         meta: { $ref: '#/components/schemas/ResponseMeta' }
       required: [data, meta]
     RootCreateRequest:
@@ -1315,19 +1316,6 @@ components:
           uniqueItems: true
           items: { type: string, enum: [browse, read, write, rename, delete] }
       required: [display_name, selection_handle, permissions]
-    RootSelectionResponse:
-      type: object
-      properties:
-        data:
-          type: object
-          properties:
-            selection_handle: { type: string, minLength: 43, maxLength: 128 }
-            display_name: { type: string }
-            expires_at: { type: integer }
-            cancelled: { type: boolean }
-          required: [selection_handle, display_name, expires_at]
-        meta: { $ref: '#/components/schemas/ResponseMeta' }
-      required: [data, meta]
     RootPatchRequest:
       type: object
       additionalProperties: false
