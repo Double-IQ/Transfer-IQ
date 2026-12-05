@@ -239,7 +239,11 @@ def test_native_folder_selection_creates_private_opaque_root(tmp_path, monkeypat
     )
     assert setup.status_code == 201
     csrf = local_client.cookies.get("transferiq_csrf")
-    headers = {"Origin": "http://localhost:8765", "X-CSRF-Token": csrf}
+    session_cookie = local_client.cookies.get("__Host-tq_session")
+    headers = {
+        "Origin": "http://localhost:8765", "X-CSRF-Token": csrf,
+        "Cookie": f"__Host-tq_session={session_cookie}; transferiq_csrf={csrf}",
+    }
     response = local_client.post(
         "/api/v1/files/roots", json={}, headers=headers
     )
@@ -289,9 +293,11 @@ def test_native_folder_selection_never_accepts_a_browser_path(tmp_path, monkeypa
         "/api/v1/auth/login", json={"password": "a-long-owner-password"}
     )
     assert login.status_code == 200
+    csrf = local_client.cookies.get("transferiq_csrf")
+    session_cookie = local_client.cookies.get("__Host-tq_session")
     headers = {
-        "Origin": "http://localhost:8765",
-        "X-CSRF-Token": local_client.cookies.get("transferiq_csrf"),
+        "Origin": "http://localhost:8765", "X-CSRF-Token": csrf,
+        "Cookie": f"__Host-tq_session={session_cookie}; transferiq_csrf={csrf}",
     }
     response = local_client.post(
         "/api/v1/files/roots",
