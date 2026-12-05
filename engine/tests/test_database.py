@@ -9,14 +9,14 @@ from transferiq.database import apply_migrations, connect
 
 def test_initial_schema_migration_is_applied_once(tmp_path):
     path = tmp_path / "transferiq.sqlite3"
-    assert apply_migrations(path) == [1, 2, 3, 4]
+    assert apply_migrations(path) == [1, 2, 3, 4, 5]
     assert apply_migrations(path) == []
     db = connect(path)
     try:
         names = {row["name"] for row in db.execute(
             "SELECT name FROM sqlite_master WHERE type='table'"
         )}
-        assert {"owners", "sessions", "connection_profiles", "transfer_jobs", "filesystem_root_bindings", "auth_login_throttles"} <= names
+        assert {"owners", "sessions", "connection_profiles", "transfer_jobs", "filesystem_root_bindings", "auth_login_throttles", "filesystem_root_selections"} <= names
         assert db.execute("PRAGMA foreign_keys").fetchone()[0] == 1
     finally:
         db.close()
