@@ -15,6 +15,7 @@ if [ ! -x "$SOURCE_DIR/transferiq-engine" ] || [ ! -x "$SOURCE_DIR/transferiq-pi
 fi
 
 mkdir -p "$INSTALL_DIR" "$APPLICATIONS_DIR" "$HOME/.local/share/transferiq"
+chmod 0700 "$HOME/.local/share/transferiq"
 install -m 0755 "$SOURCE_DIR/transferiq-engine" "$INSTALL_DIR/transferiq-engine"
 install -m 0755 "$SOURCE_DIR/transferiq-picker" "$INSTALL_DIR/transferiq-picker"
 
@@ -23,7 +24,7 @@ cat > "$APPLICATIONS_DIR/transferiq.desktop" <<EOF
 Type=Application
 Name=TransferIQ
 Comment=Secure FTP, FTPS and SFTP file transfer manager
-Exec=$INSTALL_DIR/transferiq-engine
+Exec="$INSTALL_DIR/transferiq-engine"
 Terminal=true
 Categories=Network;FileTransfer;
 StartupNotify=true
