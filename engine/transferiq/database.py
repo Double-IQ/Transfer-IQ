@@ -4,10 +4,11 @@ from __future__ import annotations
 import hashlib
 import os
 import sqlite3
+import sys
 import time
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parents[2]))
 MIGRATIONS = ROOT / "database" / "migrations"
 ENGINE_VERSION = "0.1.0"
 
