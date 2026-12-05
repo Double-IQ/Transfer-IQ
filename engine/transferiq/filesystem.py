@@ -31,6 +31,47 @@ class FilesystemPlatformUnsupported(FilesystemAccessError):
     pass
 
 
+class FilesystemPickerUnavailable(FilesystemAccessError):
+    pass
+
+
+def select_directory() -> str | None:
+    """Open a native directory chooser in the local engine's desktop session.
+
+    The selected path is returned only to the engine process. It is never
+    accepted from or returned to the browser. This first picker adapter is
+    limited to POSIX desktop sessions supported by the secure filesystem
+    implementation.
+    """
+    _require_posix()
+    try:
+        import tkinter as tk
+        from tkinter import filedialog
+    except Exception as exc:
+        raise FilesystemPickerUnavailable(
+            "The native folder picker is unavailable; install the platform Tk support"
+        ) from exc
+    root = None
+    try:
+        root = tk.Tk()
+        root.withdraw()
+        root.attributes("-topmost", True)
+        selected = filedialog.askdirectory(
+            parent=root, title="Choose a TransferIQ folder", mustexist=True
+        )
+        return str(selected) if selected else None
+    except Exception as exc:
+        raise FilesystemPickerUnavailable(
+            "The native folder picker could not open in this desktop session"
+        ) from exc
+    finally:
+        if root is not None:
+            try:
+                root.destroy()
+            except Exception:
+                pass
+
+
 def _require_posix() -> None:
     if os.name != "posix" or not hasattr(os, "O_NOFOLLOW") or not hasattr(os, "O_DIRECTORY"):
         raise FilesystemPlatformUnsupported(
