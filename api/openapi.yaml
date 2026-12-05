@@ -476,25 +476,25 @@ paths:
               schema: { $ref: '#/components/schemas/RootListResponse' }
     post:
       tags: [Files]
-      operationId: registerFilesystemRoot
-      summary: Register a filesystem root
+      operationId: selectAndRegisterFilesystemRoot
+      summary: Open the local OS folder picker and register the selected root
       x-transferiq-access: local-engine-interactive-owner-session
-      security: [{ sessionCookie: [], csrfHeader: [], idempotencyKey: [] }]
+      security: [{ sessionCookie: [], csrfHeader: [] }]
       description: |
-        Local filesystem roots can only be registered by an owner session
-        established through the engine's trusted local pairing flow on a
-        desktop-local engine. The engine must verify its deployment mode and
-        server-side session capability; loopback address or Origin alone is
-        never authentication. The selection_handle must originate from the
-        engine's native OS directory picker and is short-lived, single-use,
-        owner-bound and opaque. Remote-engine deployments cannot use this
-        endpoint to expose the remote host filesystem; those roots are
-        provisioned by the host operator outside the PWA.
+        Local desktop mode only. The request must originate from the exact
+        localhost application and a loopback peer, with a valid owner session
+        and CSRF token. The engine opens its native OS directory picker; the
+        selected absolute path never comes from the browser and is never
+        returned. The initial grant allows list/read/create/rename but not
+        delete. Remote-engine deployments cannot use this endpoint.
       requestBody:
         required: true
         content:
           application/json:
-            schema: { $ref: '#/components/schemas/RootCreateRequest' }
+            schema:
+              type: object
+              additionalProperties: false
+              maxProperties: 0
       responses:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '201':
@@ -503,6 +503,8 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/RootResponse' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '501':
+          description: Native picker or secure local filesystem adapter unavailable.
   /files/roots/{root_id}:
     parameters: [{ $ref: '#/components/parameters/RootId' }]
     get:
@@ -1291,22 +1293,8 @@ components:
     RootCreateRequest:
       type: object
       additionalProperties: false
-      description: The selection handle is issued only by the engine-native OS directory picker, is short-lived, single-use and owner-bound; clients cannot submit arbitrary absolute paths.
-      properties:
-        display_name: { type: string, minLength: 1, maxLength: 120 }
-        selection_handle:
-          type: string
-          minLength: 43
-          maxLength: 512
-          writeOnly: true
-          description: >-
-            At least 256 bits of random opaque capability; short-lived,
-            single-use and bound to the owner session.
-        permissions:
-          type: array
-          uniqueItems: true
-          items: { type: string, enum: [browse, read, write, rename, delete] }
-      required: [display_name, selection_handle, permissions]
+      description: Empty request. The native OS picker supplies the selected directory directly to the engine.
+      maxProperties: 0
     RootPatchRequest:
       type: object
       additionalProperties: false
