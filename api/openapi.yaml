@@ -443,24 +443,34 @@ paths:
     post:
       tags: [Files]
       operationId: createFilesystemRootSelection
-      summary: Open the engine-native directory picker
-      description: |
-        Available only in desktop-local mode. The engine invokes a native OS
-        directory picker in the interactive user's session; the browser never
-        supplies an absolute path. The returned opaque selection handle is
-        short-lived, single-use and bound to the authenticated owner session.
-        The engine must fail closed if the interactive OS helper is unavailable.
+      summary: Open the native OS folder picker and issue a temporary selection handle
       x-transferiq-access: local-engine-interactive-owner-session
-      security: [{ sessionCookie: [], csrfHeader: [], idempotencyKey: [] }]
+      security: [{ sessionCookie: [], csrfHeader: [] }]
+      description: |
+        Local desktop mode only. The request must originate from the exact
+        localhost application and a loopback peer, with a valid owner session
+        and CSRF token. The engine opens its native OS directory picker.
+        The selected absolute path never comes from the browser and is never
+        returned. The resulting 256-bit opaque selection handle is bound to
+        the owner, expires after five minutes and can be consumed once.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              maxProperties: 0
       responses:
         '401': { $ref: '#/components/responses/Unauthorized' }
-        '200':
-          description: Directory selected; handle can be exchanged once for a registered root.
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '201':
+          description: Native selection handle issued; no filesystem grant has yet been created.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/RootSelectionResponse' }
-        '403': { $ref: '#/components/responses/Forbidden' }
-        '409': { $ref: '#/components/responses/Conflict' }
+        '501':
+          description: Native picker or secure local filesystem adapter unavailable.
   /files/roots:
     get:
       tags: [Files]
@@ -502,38 +512,6 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/RootResponse' }
         '403': { $ref: '#/components/responses/Forbidden' }
-        '501':
-          description: Native picker or secure local filesystem adapter unavailable.
-  /files/roots/selection:
-    post:
-      tags: [Files]
-      operationId: createFilesystemRootSelection
-      summary: Open the native OS folder picker and issue a temporary selection handle
-      x-transferiq-access: local-engine-interactive-owner-session
-      security: [{ sessionCookie: [], csrfHeader: [] }]
-      description: |
-        Local desktop mode only. The request must originate from the exact
-        localhost application and a loopback peer, with a valid owner session
-        and CSRF token. The engine opens its native OS directory picker.
-        The selected absolute path never comes from the browser and is never
-        returned. The resulting 256-bit opaque selection handle is bound to
-        the owner, expires after five minutes and can be consumed once.
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              additionalProperties: false
-              maxProperties: 0
-      responses:
-        '401': { $ref: '#/components/responses/Unauthorized' }
-        '403': { $ref: '#/components/responses/Forbidden' }
-        '201':
-          description: Native selection handle issued; no filesystem grant has yet been created.
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/RootSelectionResponse' }
         '501':
           description: Native picker or secure local filesystem adapter unavailable.
   /files/roots/{root_id}:
