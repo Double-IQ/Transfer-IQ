@@ -13,6 +13,7 @@ import uuid
 
 from fastapi import FastAPI, Request, Response
 from fastapi.responses import FileResponse, JSONResponse
+from starlette.concurrency import run_in_threadpool
 
 from .database import apply_migrations, connect
 from . import auth, connections, protocols, vault, transfers, filesystem, worker_runtime, worker_supervisor
@@ -435,6 +436,45 @@ async def browse_remote_route(connection_id: str, request: Request, path: str = 
     except Exception:
         return _error("Remote directory listing failed. Check server reachability, credentials and host trust.", 502)
 
+
+
+@app.post(API + "/files/roots/select")
+async def select_local_root_route(request: Request):
+    """Open a local OS folder picker; never accept a filesystem path from the client."""
+    if request.url.hostname != "localhost" or not _secure_request(request):
+        return _error("Native folder selection is available only from the local localhost app", 403)
+    client = request.client
+    try:
+        if client is None or not ipaddress.ip_address(client.host).is_loopback:
+            return _error("Native folder selection requires a loopback client", 403)
+    except ValueError:
+        return _error("Native folder selection requires a loopback client", 403)
+    _, session = _session(request)
+    if session is None:
+        return _error("Authentication required", 401)
+    if not _csrf_valid(request):
+        return _error("CSRF validation failed", 403)
+    try:
+        body = await request.json()
+        if body != {}:
+            return _error("Folder selection does not accept client-supplied paths or permissions", 422)
+        selected_path = await run_in_threadpool(filesystem.select_directory)
+        if not selected_path:
+            return JSONResponse({"data": {"cancelled": True}, "meta": _meta()})
+        display_name = Path(selected_path).name or "Selected folder"
+        root = filesystem.register_root(
+            session["owner_id"], display_name, selected_path,
+            {"list": True, "read": True, "create": True, "rename": True},
+        )
+    except filesystem.FilesystemPickerUnavailable as exc:
+        return _error(str(exc), 501)
+    except filesystem.FilesystemPlatformUnsupported as exc:
+        return _error(str(exc), 501)
+    except (ValueError, TypeError) as exc:
+        return _error(str(exc), 422)
+    except Exception:
+        return _error("Unable to register the selected local folder", 500)
+    return JSONResponse({"data": root, "meta": _meta()}, status_code=201)
 
 
 @app.get(API + "/files/roots")
