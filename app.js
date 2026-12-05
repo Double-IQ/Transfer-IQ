@@ -36,9 +36,28 @@
     if(!response.ok){let msg="Request failed ("+response.status+")";try{msg=(await response.json()).error?.message||msg;}catch(_){}throw new Error(msg);}
     return response.status===204?null:response.json();
   }
+  function isSecureEngineOrigin(){
+    return location.protocol==="https:" || (location.protocol==="http:" && location.hostname==="localhost");
+  }
   async function ensureLogin(){
     try{await api("/auth/session");authenticated=true;return true;}catch(e){if(!/Authentication required/.test(e.message))throw e;}
-    const password=prompt("TransferIQ engine login password (HTTPS required):");
+    if(location.hostname==="localhost"){
+      try{
+        const bootstrap=await api("/auth/local-setup-proof",{method:"POST"});
+        const display_name=prompt("Welcome to TransferIQ. Choose an owner name:","TransferIQ Owner");
+        if(display_name===null)return false;
+        const password=prompt("Create your TransferIQ password (minimum 12 characters):");
+        if(password===null)return false;
+        const confirmation=prompt("Confirm your TransferIQ password:");
+        if(confirmation===null)return false;
+        if(password!==confirmation){alert("The passwords do not match.");return false;}
+        await api("/auth/setup",{method:"POST",body:JSON.stringify({setup_proof:bootstrap.data.setup_proof,password,display_name})});
+        authenticated=true;return true;
+      }catch(e){
+        if(!/Owner setup is already complete/.test(e.message))throw e;
+      }
+    }
+    const password=prompt("TransferIQ engine login password:");
     if(password===null)return false;
     await api("/auth/login",{method:"POST",body:JSON.stringify({password})});
     authenticated=true;return true;
@@ -85,7 +104,7 @@
     const site={name:$("siteName").value.trim(),protocol:protocolValue(),host:$("host").value.trim(),port:Number($("port").value),username:$("username").value.trim()};
     if(!site.name||!site.host||!site.username){alert("Please enter the site name, host and username.");return;}
     try{
-      if(location.protocol!=="https:"){alert("Profile login and saving require HTTPS. The engine intentionally refuses insecure credential requests.");return;}
+      if(!isSecureEngineOrigin()){alert("Profile login and saving require HTTPS, or the trusted same-origin localhost app.");return;}
       if(!await ensureLogin())return;
       const result=await api("/connections",{method:"POST",body:JSON.stringify(site)});
       const saved=result.data;const password=$("password").value;
