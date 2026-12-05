@@ -254,7 +254,9 @@ def test_native_folder_selection_creates_private_opaque_root(tmp_path, monkeypat
     assert "canonical_path" not in root
     assert str(selected) not in response.text
 
-    listed = local_client.get("/api/v1/files/roots")
+    listed = local_client.get("/api/v1/files/roots", headers={
+        "Cookie": f"__Host-tq_session={session_cookie}; transferiq_csrf={csrf}"
+    })
     assert listed.status_code == 200
     assert listed.json()["data"][0]["id"] == root["root_id"]
 
