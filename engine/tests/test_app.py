@@ -146,7 +146,7 @@ def test_localhost_first_run_setup_creates_owner_with_secure_cookies(tmp_path, m
     )
     assert setup_response.status_code == 201
     cookies = setup_response.headers.get_list("set-cookie")
-    assert any(value.startswith("transferiq_session=") and "HttpOnly" in value and "Secure" in value for value in cookies)
+    assert any(value.startswith("__Host-tq_session=") and "HttpOnly" in value and "Secure" in value for value in cookies)
     assert any(value.startswith("transferiq_csrf=") and "Secure" in value for value in cookies)
 
 
