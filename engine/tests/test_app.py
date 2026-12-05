@@ -255,6 +255,20 @@ def test_native_folder_selection_creates_private_opaque_root(tmp_path, monkeypat
     assert listed.json()["data"][0]["id"] == root["root_id"]
 
 
+def test_native_folder_picker_is_unavailable_to_remote_https_hosts():
+    remote_client = TestClient(
+        app, base_url="https://engine.example.test", client=("192.0.2.30", 50123)
+    )
+    response = remote_client.post(
+        "/api/v1/files/roots", json={},
+        headers={"Origin": "https://engine.example.test"},
+    )
+    assert response.status_code == 403
+    assert response.json()["error"]["message"] == (
+        "Native folder selection is available only from the local localhost app"
+    )
+
+
 def test_native_folder_selection_never_accepts_a_browser_path(tmp_path, monkeypatch):
     from transferiq import auth
     from transferiq.database import apply_migrations, connect as db_connect
