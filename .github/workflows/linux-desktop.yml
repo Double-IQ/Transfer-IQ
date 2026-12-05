@@ -1,0 +1,94 @@
+name: TransferIQ Linux desktop build
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "engine/**"
+      - "index.html"
+      - "styles.css"
+      - "app.js"
+      - "manifest.webmanifest"
+      - "sw.js"
+      - "TransferIQ-Linux.spec"
+      - "packaging/linux/**"
+      - ".github/workflows/linux-desktop.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  linux-x86_64:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Tk build support
+        run: sudo apt-get update && sudo apt-get install -y tk-dev
+
+      - name: Install engine and freezer dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r engine/requirements.txt pyinstaller==6.16.0
+
+      - name: Build standalone engine and native picker
+        run: pyinstaller --clean --noconfirm TransferIQ-Linux.spec
+
+      - name: Assemble Linux user installer
+        run: |
+          mkdir -p dist/TransferIQ-Linux
+          cp dist/transferiq-engine dist/TransferIQ-Linux/
+          cp dist/transferiq-picker dist/TransferIQ-Linux/
+          cp packaging/linux/install-linux.sh dist/TransferIQ-Linux/
+          cp packaging/linux/Install-TransferIQ.desktop dist/TransferIQ-Linux/
+          cp packaging/linux/README.txt dist/TransferIQ-Linux/
+          chmod 0755 dist/TransferIQ-Linux/transferiq-engine
+          chmod 0755 dist/TransferIQ-Linux/transferiq-picker
+          chmod 0755 dist/TransferIQ-Linux/install-linux.sh
+          cd dist && zip -r -X TransferIQ-Linux-x86_64.zip TransferIQ-Linux
+
+      - name: Smoke-test frozen engine and bundled PWA assets
+        env:
+          TRANSFERIQ_DATA_DIR: ${{ runner.temp }}/transferiq-smoke-data
+          TRANSFERIQ_PORT: "18765"
+          TRANSFERIQ_NO_BROWSER: "1"
+        run: |
+          mkdir -p "$TRANSFERIQ_DATA_DIR"
+          dist/transferiq-engine > "$RUNNER_TEMP/transferiq-engine.log" 2>&1 &
+          ENGINE_PID=$!
+          cleanup() {
+            kill "$ENGINE_PID" 2>/dev/null || true
+            wait "$ENGINE_PID" 2>/dev/null || true
+          }
+          trap cleanup EXIT
+          READY=0
+          for attempt in $(seq 1 40); do
+            if curl --fail --silent http://127.0.0.1:18765/api/health >/dev/null; then
+              READY=1
+              break
+            fi
+            sleep 0.5
+          done
+          if [ "$READY" -ne 1 ]; then
+            cat "$RUNNER_TEMP/transferiq-engine.log"
+            exit 1
+          fi
+          curl --fail --silent http://localhost:18765/ | grep -q "TransferIQ"
+          curl --fail --silent http://localhost:18765/app.js | grep -q "queueSelectedTransfer"
+          curl --fail --silent http://127.0.0.1:18765/api/health | grep -q '"status":"ready"'
+
+      - name: Upload Linux desktop package
+        uses: actions/upload-artifact@v4
+        with:
+          name: TransferIQ-Linux-x86_64
+          path: dist/TransferIQ-Linux-x86_64.zip
+          if-no-files-found: error
+          retention-days: 30
