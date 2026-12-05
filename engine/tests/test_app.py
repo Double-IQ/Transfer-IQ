@@ -104,6 +104,29 @@ def test_transfer_creation_requires_https():
     assert response.json()["error"]["message"] == "HTTPS is required for transfer creation"
 
 
+def test_login_route_returns_retry_after_when_peer_is_throttled(tmp_path, monkeypatch):
+    from transferiq import auth
+    from transferiq.database import apply_migrations, connect as db_connect
+    db_path = tmp_path / "login-route.sqlite3"
+    apply_migrations(db_path)
+    monkeypatch.setattr(auth, "connect", lambda path=None: db_connect(db_path))
+    proof = auth.issue_setup_proof()
+    auth.setup_owner(proof, "a-long-owner-password")
+    remote_client = TestClient(
+        app, base_url="https://engine.example.test", client=("192.0.2.20", 50123)
+    )
+    for _ in range(5):
+        response = remote_client.post(
+            "/api/v1/auth/login", json={"password": "wrong-password"}
+        )
+        assert response.status_code == 401
+    limited = remote_client.post(
+        "/api/v1/auth/login", json={"password": "a-long-owner-password"}
+    )
+    assert limited.status_code == 429
+    assert int(limited.headers["retry-after"]) > 0
+
+
 def test_local_setup_proof_is_only_delivered_to_same_origin_loopback(tmp_path, monkeypatch):
     from transferiq.database import apply_migrations
     from transferiq import auth
