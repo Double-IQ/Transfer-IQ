@@ -103,7 +103,7 @@
   function openSiteDialog(){ $("siteForm").reset();$("dialogTitle").textContent="New connection";$("port").value=$("protocol").value==="SFTP"?"22":"21";dialog.showModal();}
   $("newSite").addEventListener("click",openSiteDialog);
   $("openSites").addEventListener("click",openSiteDialog);
-  $("engineConnect").addEventListener("click",async()=>{await checkEngine();try{if(await ensureLogin()){await loadProfiles();await refreshQueue();}}catch(e){alert(e.message);}});
+  $("engineConnect").addEventListener("click",async()=>{await checkEngine();try{if(await ensureLogin()){await loadProfiles();await refreshQueue();await refreshLocalRoots();}}catch(e){alert(e.message);}});
   $("protocol").addEventListener("change",()=>{$("port").value=$("protocol").value==="SFTP"?"22":"21";});
   $("siteForm").addEventListener("submit",async event=>{
     event.preventDefault();
@@ -167,6 +167,7 @@
   }
   async function refreshLocalRoots(){
     if(!await ensureLogin())return;
+    selectedLocalPath=null;
     try{
       const result=await api("/files/roots");
       const roots=result.data||[];
@@ -196,10 +197,11 @@
     if(location.hostname!=="localhost"){showLocalMessage("Local engine required","Folder selection is available only when this app is opened from the local TransferIQ engine.");return;}
     if(!window.confirm("TransferIQ will be able to list and read files, and create or rename files inside the folder you choose. It will not be granted delete access. Continue to the folder picker?"))return;
     if(!await ensureLogin())return;
+    await refreshLocalRoots();
     const button=$("chooseFolder");button.disabled=true;
     try{
       const selection=await api("/files/roots/selection",{method:"POST",body:"{}"});
-      if(selection.data?.cancelled){showLocalMessage("Folder selection cancelled","No folder access was granted.");return;}
+      if(selection.data?.cancelled)return;
       const result=await api("/files/roots",{method:"POST",body:JSON.stringify({
         display_name:selection.data.display_name,
         selection_handle:selection.data.selection_handle,
