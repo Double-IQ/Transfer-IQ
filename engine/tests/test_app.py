@@ -124,6 +124,25 @@ def test_local_setup_proof_is_only_delivered_to_same_origin_loopback(tmp_path, m
     assert response.headers["cache-control"] == "no-store"
 
 
+def test_local_setup_proof_is_disabled_after_owner_creation(tmp_path, monkeypatch):
+    from transferiq import auth
+    from transferiq.database import apply_migrations, connect as db_connect
+    db_path = tmp_path / "configured-owner.sqlite3"
+    apply_migrations(db_path)
+    monkeypatch.setattr(auth, "connect", lambda path=None: db_connect(db_path))
+    proof = auth.issue_setup_proof()
+    auth.setup_owner(proof, "a-long-owner-password")
+    local_client = TestClient(
+        app, base_url="http://localhost:8765", client=("127.0.0.1", 50123)
+    )
+    response = local_client.post(
+        "/api/v1/auth/local-setup-proof",
+        headers={"Origin": "http://localhost:8765", "Sec-Fetch-Site": "same-origin"},
+    )
+    assert response.status_code == 409
+    assert response.json()["error"]["message"] == "Owner setup is already complete"
+
+
 def test_local_setup_proof_rejects_cross_origin_and_remote_clients():
     cross_origin = TestClient(
         app, base_url="http://localhost:8765", client=("127.0.0.1", 50123)
