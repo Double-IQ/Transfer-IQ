@@ -141,7 +141,10 @@ def register_root(owner_id: str, display_name: str, selected_path: str | os.Path
     candidate = Path(selected_path).expanduser()
     if not candidate.is_absolute():
         raise ValueError("Selected root must be an absolute path")
-    canonical = str(candidate.resolve(strict=True))
+    try:
+        canonical = str(candidate.resolve(strict=True))
+    except OSError as exc:
+        raise ValueError("Selected folder is no longer available") from exc
     try:
         fd = _open_absolute_directory(canonical)
     except OSError as exc:
