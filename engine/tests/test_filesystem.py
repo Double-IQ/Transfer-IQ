@@ -7,7 +7,7 @@ import pytest
 from transferiq.database import apply_migrations, connect
 from transferiq.filesystem import (
     FilesystemAccessError, LocalConflictError, RootNotFound, create_staging_file, discard_staging_file, disable_root, finalise_staging_file, list_local_directory, list_roots,
-    open_local_file, register_root,
+    open_local_file, register_root, create_root_selection, consume_root_selection,
 )
 
 
@@ -25,6 +25,60 @@ def owner_db(tmp_path):
     finally:
         db.close()
     return db_path, owner
+
+
+@pytest.mark.skipif(os.name != "posix", reason="first secure adapter uses POSIX directory descriptors")
+def test_native_folder_selection_handle_is_owner_bound_single_use_and_expires(tmp_path):
+    db_path, owner = owner_db(tmp_path)
+    root_path = tmp_path / "selected"
+    root_path.mkdir()
+    selection = create_root_selection(owner, root_path, path=db_path, now=10_000)
+    assert selection["display_name"] == "selected"
+    assert selection["expires_at"] == 10_300
+    assert str(root_path) not in repr(selection)
+
+    with pytest.raises(ValueError, match="Invalid, expired"):
+        consume_root_selection(
+            "another-owner", selection["selection_handle"], "Selected",
+            ["browse", "read"], path=db_path, now=10_001,
+        )
+
+    root = consume_root_selection(
+        owner, selection["selection_handle"], "Selected",
+        ["browse", "read", "write", "rename"], path=db_path, now=10_001,
+    )
+    assert root["display_name"] == "Selected"
+    assert root["permissions"] == {
+        "list": True, "read": True, "create": True,
+        "rename": True, "delete": False,
+    }
+    with pytest.raises(ValueError, match="Invalid, expired or already-used"):
+        consume_root_selection(
+            owner, selection["selection_handle"], "Selected",
+            ["browse", "read"], path=db_path, now=10_002,
+        )
+
+    expired = create_root_selection(owner, root_path, path=db_path, now=20_000)
+    with pytest.raises(ValueError, match="Invalid, expired"):
+        consume_root_selection(
+            owner, expired["selection_handle"], "Expired",
+            ["browse", "read"], path=db_path, now=20_300,
+        )
+
+
+@pytest.mark.skipif(os.name != "posix", reason="first secure adapter uses POSIX directory descriptors")
+def test_native_folder_selection_detects_replaced_directory(tmp_path):
+    db_path, owner = owner_db(tmp_path)
+    root_path = tmp_path / "selected"
+    root_path.mkdir()
+    selection = create_root_selection(owner, root_path, path=db_path, now=30_000)
+    root_path.rename(tmp_path / "old-selected")
+    root_path.mkdir()
+    with pytest.raises(RootNotFound, match="changed"):
+        consume_root_selection(
+            owner, selection["selection_handle"], "Selected",
+            ["browse", "read"], path=db_path, now=30_001,
+        )
 
 
 @pytest.mark.skipif(os.name != "posix", reason="first secure adapter uses POSIX directory descriptors")
