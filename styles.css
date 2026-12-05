@@ -4,3 +4,7 @@
 .remote-entry-name{border:0;background:transparent;color:inherit;font:inherit;text-align:left;padding:0;cursor:pointer}.remote-entry-name:not(:disabled):hover{color:var(--accent,#48c78e);text-decoration:underline}.remote-entry-name:disabled{cursor:default;opacity:1}
 
 .staging-note{display:inline-block;margin-top:5px;color:#d7ad70;font-size:10px;line-height:1.4;overflow-wrap:anywhere;max-width:420px}
+
+.file-row.selected{background:#103149;box-shadow:inset 3px 0 0 var(--lime)}
+.transfer-notice{margin:10px 0;padding:9px 12px;border:1px solid #31536a;border-radius:7px;color:#b8d6e5;font-size:12px}
+.transfer-notice[hidden]{display:none}
