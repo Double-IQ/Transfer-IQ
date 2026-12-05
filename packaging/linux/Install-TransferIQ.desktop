@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Install TransferIQ
+Comment=Install TransferIQ for this Linux user
+Exec=/bin/sh -c 'DIR="$(dirname "$1")"; exec /bin/sh "$DIR/install-linux.sh"' sh %k
+Terminal=true
+Categories=Network;FileTransfer;
