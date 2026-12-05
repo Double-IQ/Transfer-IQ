@@ -167,8 +167,13 @@
     if(!await ensureLogin())return;
     const button=$("chooseFolder");button.disabled=true;
     try{
-      const result=await api("/files/roots",{method:"POST",body:"{}"});
-      if(result.data?.cancelled){showLocalMessage("Folder selection cancelled","No folder access was granted.");return;}
+      const selection=await api("/files/roots/selection",{method:"POST",body:"{}"});
+      if(selection.data?.cancelled){showLocalMessage("Folder selection cancelled","No folder access was granted.");return;}
+      const result=await api("/files/roots",{method:"POST",body:JSON.stringify({
+        display_name:selection.data.display_name,
+        selection_handle:selection.data.selection_handle,
+        permissions:["browse","read","write","rename"]
+      })});
       await refreshLocalRoots();
       await browseLocal(result.data.root_id,".");
     }catch(e){showLocalMessage("Could not add folder",e.message);}
