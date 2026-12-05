@@ -10,6 +10,10 @@ datas = [
     (str(ROOT / "manifest.webmanifest"), "."),
     (str(ROOT / "sw.js"), "."),
 ]
+datas += [
+    (str(migration), "database/migrations")
+    for migration in (ROOT / "database" / "migrations").glob("*.sql")
+]
 binaries = []
 hiddenimports = []
 for package in (
