@@ -1,6 +1,6 @@
 # Local file access and platform permission boundaries
 
-**Status:** Architecture recommendation implemented in part — private root bindings, revocation, POSIX no-follow browsing/opening, same-directory staging and a local-only native folder-picker endpoint are implemented. The picker grants list/read/create/rename without delete, accepts no browser-supplied path, and returns only an opaque root. Windows secure filesystem support, native pairing polish, installers and device validation remain outstanding.
+**Status:** Architecture recommendation implemented in part — private root bindings, revocation, POSIX no-follow browsing/opening, same-directory staging and a local-only native folder-picker flow are implemented. The picker issues a five-minute, owner-bound, single-use selection handle; the browser exchanges it for a least-privilege root grant. Selection handles are stored hashed and the absolute path stays private to the engine. Windows secure filesystem support, native pairing polish, installers and device validation remain outstanding.
 
 ## Executive recommendation
 
@@ -84,7 +84,7 @@ Design constraints:
 ## API and security implications
 
 - The existing API's filesystem root and relative-path operations should use opaque `root_id` values, never client-supplied absolute paths.
-- Root records are owner-scoped and bind to an engine-local canonical directory plus allowed operations (list/read/write/create/rename/delete). The native picker endpoint requires an authenticated CSRF-protected session, exact localhost hostname and loopback peer; remote HTTPS hosts cannot invoke it.
+- Root records are owner-scoped and bind to an engine-local canonical directory plus allowed operations (list/read/write/create/rename/delete). The native picker and grant endpoints require an authenticated CSRF-protected session, exact localhost hostname and loopback peer; remote HTTPS hosts cannot invoke them. The selection capability is single-use and expires after five minutes.
 - Validate path segments, canonicalise safely, reject traversal, and defend against symlink/reparse-point escape and time-of-check/time-of-use races.
 - Revalidate OS access on every operation; permissions can change after a root was registered.
 - A selected root is not permission to access its parent, siblings, mount points or network shares outside the granted boundary.
