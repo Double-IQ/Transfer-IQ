@@ -55,9 +55,16 @@ def select_directory() -> str | None:
         "title='Choose a TransferIQ folder', mustexist=True); "
         "root.destroy(); print(json.dumps(selected))"
     )
+    if getattr(sys, "frozen", False):
+        picker_executable = Path(sys.executable).with_name(
+            "transferiq-picker" + (".exe" if os.name == "nt" else "")
+        )
+        command = [str(picker_executable)]
+    else:
+        command = [sys.executable, "-c", picker_script]
     try:
         result = subprocess.run(
-            [sys.executable, "-c", picker_script],
+            command,
             stdin=subprocess.DEVNULL, capture_output=True, text=True,
             timeout=180, check=False,
         )
