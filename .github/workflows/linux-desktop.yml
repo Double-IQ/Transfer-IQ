@@ -81,6 +81,17 @@ jobs:
           curl --fail --silent http://localhost:18765/ | grep -q "TransferIQ"
           curl --fail --silent http://localhost:18765/app.js | grep -q "queueSelectedTransfer"
           curl --fail --silent http://127.0.0.1:18765/api/health | grep -q '"status":"ready"'
+          curl --fail --silent -X POST http://localhost:18765/api/v1/auth/local-setup-proof \
+            -H 'Origin: http://localhost:18765' \
+            -H 'Sec-Fetch-Site: same-origin' | grep -q 'setup_proof'
+          python3 - "$TRANSFERIQ_DATA_DIR/transferiq.sqlite3" <<'PY'
+          import sqlite3
+          import sys
+          db = sqlite3.connect(sys.argv[1])
+          applied = db.execute("SELECT COUNT(*) FROM schema_migrations").fetchone()[0]
+          assert applied >= 5, f"expected at least five migrations, found {applied}"
+          db.close()
+          PY
 
       - name: Upload Linux desktop package
         uses: actions/upload-artifact@v4
