@@ -244,8 +244,19 @@ def test_native_folder_selection_creates_private_opaque_root(tmp_path, monkeypat
         "Origin": "http://localhost:8765", "X-CSRF-Token": csrf,
         "Cookie": f"__Host-tq_session={session_cookie}; transferiq_csrf={csrf}",
     }
+    selection_response = local_client.post(
+        "/api/v1/files/roots/selection", json={}, headers=headers
+    )
+    assert selection_response.status_code == 201
+    selection = selection_response.json()["data"]
+    assert selection["display_name"] == "My Documents"
+    assert str(selected) not in selection_response.text
     response = local_client.post(
-        "/api/v1/files/roots", json={}, headers=headers
+        "/api/v1/files/roots",
+        json={"display_name": "My Documents",
+              "selection_handle": selection["selection_handle"],
+              "permissions": ["browse", "read", "write", "rename"]},
+        headers=headers,
     )
     assert response.status_code == 201
     root = response.json()["data"]
@@ -258,7 +269,7 @@ def test_native_folder_selection_creates_private_opaque_root(tmp_path, monkeypat
         "Cookie": f"__Host-tq_session={session_cookie}; transferiq_csrf={csrf}"
     })
     assert listed.status_code == 200
-    assert listed.json()["data"][0]["id"] == root["root_id"]
+    assert listed.json()["data"][0]["id"] == root["id"]
 
     revoked = local_client.delete(
         "/api/v1/files/roots/" + root["root_id"], headers=headers
@@ -318,7 +329,7 @@ def test_native_folder_selection_never_accepts_a_browser_path(tmp_path, monkeypa
         "Cookie": f"__Host-tq_session={session_cookie}; transferiq_csrf={csrf}",
     }
     response = local_client.post(
-        "/api/v1/files/roots",
+        "/api/v1/files/roots/selection",
         json={"path": str(tmp_path)},
         headers=headers,
     )
