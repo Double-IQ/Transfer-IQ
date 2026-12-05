@@ -492,7 +492,7 @@ paths:
     post:
       tags: [Files]
       operationId: selectAndRegisterFilesystemRoot
-      summary: Open the local OS folder picker and register the selected root
+      summary: Consume a native folder selection and register its root
       x-transferiq-access: local-engine-interactive-owner-session
       security: [{ sessionCookie: [], csrfHeader: [] }]
       description: |
@@ -517,6 +517,9 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/RootResponse' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422':
+          description: Invalid, expired or already-consumed selection handle or permission set.
         '501':
           description: Native picker or secure local filesystem adapter unavailable.
   /files/roots/{root_id}:
