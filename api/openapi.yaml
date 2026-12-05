@@ -491,10 +491,7 @@ paths:
         required: true
         content:
           application/json:
-            schema:
-              type: object
-              additionalProperties: false
-              maxProperties: 0
+            schema: { $ref: '#/components/schemas/RootCreateRequest' }
       responses:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '201':
