@@ -63,11 +63,11 @@ def test_login_throttles_five_failures_per_peer_and_expires_lockout(tmp_path):
             login("wrong-password", path=path, now=now, peer_id="192.0.2.10")
 
     with pytest.raises(AuthenticationRateLimited) as limited:
-        login("a-long-owner-password", path=path, now=5007, peer_id="192.0.2.10")
+        login("a-long-owner-password", path=path, now=5006, peer_id="192.0.2.10")
     assert limited.value.retry_after == 300
 
     # A separate peer is not locked out by the first peer's failures.
-    token, _ = login("a-long-owner-password", path=path, now=5007, peer_id="192.0.2.11")
+    token, _ = login("a-long-owner-password", path=path, now=5006, peer_id="192.0.2.11")
     assert authenticate_session(token, path=path, now=5008)["owner_id"]
 
     # The original peer can authenticate once its five-minute lockout expires.
