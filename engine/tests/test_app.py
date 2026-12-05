@@ -52,6 +52,32 @@ def test_remote_browse_refuses_plain_http():
     assert response.json()["error"]["message"] == "HTTPS is required for remote browsing"
 
 
+def test_localhost_origin_is_accepted_only_from_loopback_peer():
+    local_client = TestClient(
+        app, base_url="http://localhost:8765", client=("127.0.0.1", 50123)
+    )
+    response = local_client.get("/api/v1/connections/not-a-profile/browse")
+    assert response.status_code == 401
+    assert response.json()["error"]["message"] == "Authentication required"
+
+
+def test_localhost_origin_is_rejected_from_non_loopback_peer():
+    remote_client = TestClient(
+        app, base_url="http://localhost:8765", client=("192.0.2.10", 50123)
+    )
+    response = remote_client.get("/api/v1/connections/not-a-profile/browse")
+    assert response.status_code == 400
+    assert response.json()["error"]["message"] == "HTTPS is required for remote browsing"
+
+
+def test_non_local_http_hostname_is_rejected_even_from_loopback_peer():
+    rebinding_client = TestClient(
+        app, base_url="http://attacker.example:8765", client=("127.0.0.1", 50123)
+    )
+    response = rebinding_client.get("/api/v1/connections/not-a-profile/browse")
+    assert response.status_code == 400
+
+
 def test_connection_test_requires_authenticated_https_session():
     secure_client = TestClient(app, base_url="https://testserver")
     response = secure_client.post("/api/v1/connections/not-a-profile/test", json={})
