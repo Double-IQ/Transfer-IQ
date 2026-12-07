@@ -8,3 +8,5 @@
 .file-row.selected{background:#103149;box-shadow:inset 3px 0 0 var(--lime)}
 .transfer-notice{margin:10px 0;padding:9px 12px;border:1px solid #31536a;border-radius:7px;color:#b8d6e5;font-size:12px}
 .transfer-notice[hidden]{display:none}
+
+.site-manager-panel{background:var(--panel);border:1px solid var(--line);border-radius:10px;overflow:hidden;margin-bottom:16px}.saved-sites-list{padding:0}.saved-site-row{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:14px 17px;border-bottom:1px solid #163247}.saved-site-info{display:flex;flex-direction:column;gap:3px;min-width:0}.saved-site-info strong{font-size:13px}.saved-site-info span{font-size:11px;color:var(--muted);overflow-wrap:anywhere}.saved-site-actions{display:flex;gap:8px;flex-shrink:0}.danger-button{border-color:#75434a;color:#ffaaaa}.danger-button:hover{background:#3a2029} [hidden]{display:none!important}@media(max-width:520px){.saved-site-row{align-items:flex-start;flex-direction:column}.saved-site-actions{width:100%}.saved-site-actions button{flex:1}}

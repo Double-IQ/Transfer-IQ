@@ -179,24 +179,34 @@ def update_connection(owner_id: str, connection_id: str, expected_version: int,
 
 
 def delete_connection(owner_id: str, connection_id: str, expected_version: int, *, path=None) -> None:
+    from .vault import delete_credential
+
+    credential_ref = None
     db = connect(path)
     try:
         now = int(time.time())
+        row = db.execute(
+            "SELECT credential_ref FROM connection_profiles WHERE owner_id=? AND connection_id=? AND deleted_at IS NULL",
+            (owner_id, connection_id),
+        ).fetchone()
+        if row is None:
+            raise ConnectionNotFound(connection_id)
+        credential_ref = row["credential_ref"]
         cursor = db.execute(
             """UPDATE connection_profiles SET deleted_at=?, updated_at=MAX(updated_at,?), version=version+1
             WHERE owner_id=? AND connection_id=? AND version=? AND deleted_at IS NULL""",
             (now, now, owner_id, connection_id, expected_version),
         )
         if cursor.rowcount == 0:
-            exists = db.execute(
-                "SELECT 1 FROM connection_profiles WHERE owner_id=? AND connection_id=? AND deleted_at IS NULL",
-                (owner_id, connection_id),
-            ).fetchone()
-            if exists:
-                raise ConnectionConflict("Connection profile has changed")
-            raise ConnectionNotFound(connection_id)
+            raise ConnectionConflict("Connection profile has changed")
     finally:
         db.close()
+    if credential_ref:
+        try:
+            delete_credential(owner_id, connection_id, credential_ref)
+        except Exception:
+            # The deleted profile no longer references this secret; stale vault cleanup is non-blocking.
+            pass
 
 
 def replace_connection_credential(owner_id: str, connection_id: str, credential: dict[str, Any], *, path=None) -> dict[str, Any]:
