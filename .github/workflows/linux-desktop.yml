@@ -47,16 +47,21 @@ jobs:
       - name: Build standalone engine and native picker
         run: .build-venv/bin/pyinstaller --clean --noconfirm TransferIQ-Linux.spec
 
+      - name: Build standalone updater helper
+        run: .build-venv/bin/pyinstaller --noconfirm --onefile --name transferiq-updater engine/transferiq/updater_cli.py
+
       - name: Assemble Linux user installer
         run: |
           mkdir -p dist/TransferIQ-Linux
           cp dist/transferiq-engine dist/TransferIQ-Linux/
           cp dist/transferiq-picker dist/TransferIQ-Linux/
+          cp dist/transferiq-updater dist/TransferIQ-Linux/
           cp packaging/linux/install-linux.sh dist/TransferIQ-Linux/
           cp packaging/linux/Install-TransferIQ.desktop dist/TransferIQ-Linux/
           cp packaging/linux/README.txt dist/TransferIQ-Linux/
           chmod 0755 dist/TransferIQ-Linux/transferiq-engine
           chmod 0755 dist/TransferIQ-Linux/transferiq-picker
+          chmod 0755 dist/TransferIQ-Linux/transferiq-updater
           chmod 0755 dist/TransferIQ-Linux/install-linux.sh
           chmod 0755 dist/TransferIQ-Linux/Install-TransferIQ.desktop
           cd dist && zip -r -X TransferIQ-Linux-x86_64.zip TransferIQ-Linux

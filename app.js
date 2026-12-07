@@ -4,6 +4,8 @@
   const sites = [];
   let editingSite = null;
   let authenticated = false;
+  let updateCheckStarted = false;
+  let updateCheckStarted = false;
   let currentLocalRoot = null;
   let currentLocalPath = ".";
   let selectedLocalPath = null;
@@ -28,7 +30,7 @@
       const data = await response.json();
       setEngine(true, "ENGINE ONLINE", data.service || "Local engine ready");
       $("engineDetail").textContent = data.capabilities?.connections ? "Authenticated engine ready" : "Engine online · secure setup/login required";
-      $("chooseFolder").disabled = location.hostname !== "localhost";
+      $("chooseFolder").disabled = !isLoopbackHost();
       $("parentLocal").disabled = true;
     } catch (_) {
       setEngine(false, "ENGINE DISCONNECTED", "Start the TransferIQ engine to enable file operations");
@@ -50,7 +52,7 @@
     return location.protocol==="https:" || (location.protocol==="http:" && isLoopbackHost());
   }
   async function ensureLogin(){
-    try{await api("/auth/session");authenticated=true;updateTransferActions();return true;}catch(e){if(!/Authentication required/.test(e.message))throw e;}
+    try{await api("/auth/session");authenticated=true;updateTransferActions();triggerUpdateCheck();return true;}catch(e){if(!/Authentication required/.test(e.message))throw e;}
     if(isLoopbackHost()){
       try{
         const bootstrap=await api("/auth/local-setup-proof",{method:"POST"});
@@ -70,7 +72,7 @@
     const password=prompt("TransferIQ engine login password:");
     if(password===null)return false;
     await api("/auth/login",{method:"POST",body:JSON.stringify({password})});
-    authenticated=true;updateTransferActions();return true;
+    authenticated=true;updateTransferActions();triggerUpdateCheck();return true;
   }
   function protocolValue(){return $("protocol").value==="FTP"?"ftp":$("protocol").value==="FTPS"?"ftps_explicit":"sftp";}
   function renderProfiles(){
@@ -341,25 +343,38 @@
   $("parentLocal").addEventListener("click",()=>{if(currentLocalRoot)browseLocal(currentLocalRoot,parentLocalPath(currentLocalPath));});
   $("uploadSelected").addEventListener("click",()=>queueSelectedTransfer("upload"));
   $("downloadSelected").addEventListener("click",()=>queueSelectedTransfer("download"));
-  async function checkForUpdates(){
-    const button=$("checkUpdates"),status=$("updateStatus");
+  function triggerUpdateCheck(){if(updateCheckStarted)return;updateCheckStarted=true;checkForUpdates(true);}
+  async function checkForUpdates(alreadyAuthenticated=false){
+    if(!authenticated&&!alreadyAuthenticated){try{await ensureLogin();}catch(error){$("updateStatus").textContent="Update check unavailable · "+error.message;}return;}
+    const button=$("checkUpdates"),status=$("updateStatus"),install=$("installUpdate");
     button.disabled=true;button.textContent="Checking…";status.textContent="Checking latest stable release…";
     try{
       const result=await api("/updates/check"),data=result.data;
       if(data.update_available){
         status.textContent="Update available · "+data.latest_version;
-        status.dataset.state="available";status.dataset.url=data.release_url||"";
+        status.dataset.state="available";status.dataset.url=data.release_url||"";install.hidden=!data.can_install;install.disabled=false;install.textContent="Install update";
         status.title=data.release_notes||"A newer TransferIQ release is available.";
       }else{
         status.textContent=data.latest_version?"Up to date · "+data.current_version:"No stable release published yet";
-        status.dataset.state="current";status.dataset.url="";
+        status.dataset.state="current";status.dataset.url="";install.hidden=true;
       }
-    }catch(error){status.textContent="Update check unavailable · "+error.message;status.dataset.state="error";}
+    }catch(error){status.textContent="Update check unavailable · "+error.message;status.dataset.state="error";install.hidden=true;}
     finally{button.disabled=false;button.textContent="Check updates";}
   }
-  $("checkUpdates").addEventListener("click",checkForUpdates);
+  $("checkUpdates").addEventListener("click",()=>checkForUpdates());
+  $("installUpdate").addEventListener("click",async()=>{
+    const button=$("installUpdate"),status=$("updateStatus");
+    if(!confirm("Install this verified Linux update now? TransferIQ will restart. Make sure no other work is in progress."))return;
+    button.disabled=true;button.textContent="Preparing…";status.textContent="Downloading and verifying update package…";
+    try{
+      const result=await api("/updates/apply",{method:"POST",body:"{}"});
+      status.textContent="Update "+result.data.version+" is staged. The engine will restart automatically.";
+      button.textContent="Restarting…";
+    }catch(error){status.textContent="Update not started · "+error.message;button.disabled=false;button.textContent="Install update";}
+  });
   $("settingsButton").addEventListener("click",()=>alert("Engine settings will be available as the authenticated engine workflow is completed."));
   checkEngine();
+  window.setInterval(checkEngine,5000);
   window.setInterval(()=>{if(authenticated)refreshQueue();},5000);
   if("serviceWorker" in navigator)window.addEventListener("load",()=>navigator.serviceWorker.register("/sw.js").catch(()=>{}));
 })();

@@ -10,6 +10,7 @@ import sys
 import ipaddress
 import os
 import secrets
+import subprocess
 import uuid
 from . import updates
 
@@ -54,16 +55,25 @@ def _error(detail: str, status: int):
     return JSONResponse({"error": {"message": detail}, "meta": _meta()}, status_code=status)
 
 
-def _secure_request(request: Request) -> bool:
-    """Accept HTTPS remotely and the browser-trustworthy localhost origin locally.
+def _is_loopback_hostname(hostname: str | None) -> bool:
+    if hostname == "localhost":
+        return True
+    try:
+        return bool(hostname and ipaddress.ip_address(hostname).is_loopback)
+    except ValueError:
+        return False
 
-    The local exception is deliberately narrow: exact localhost hostname,
+
+def _secure_request(request: Request) -> bool:
+    """Accept HTTPS remotely and browser-trustworthy loopback origins locally.
+
+    The local exception is deliberately narrow: localhost or a loopback IP,
     plain HTTP only, and a loopback TCP peer. This supports a same-origin
     local PWA without treating arbitrary HTTP hosts or LAN clients as trusted.
     """
     if request.url.scheme == "https":
         return True
-    if request.url.scheme != "http" or request.url.hostname != "localhost":
+    if request.url.scheme != "http" or not _is_loopback_hostname(request.url.hostname):
         return False
     client = request.client
     if client is None:
@@ -104,7 +114,7 @@ async def health():
         worker = worker_runtime.worker_status()
     except Exception:
         worker = {"state": "unknown", "worker_id": None, "heartbeat_at": None}
-    return JSONResponse({"service": "TransferIQ Engine", "status": "ready", "persistence": "ready",
+    return JSONResponse({"service": "TransferIQ Engine", "status": "ready", "persistence": "ready", "version": updates.current_version(),
                          "worker": worker,
                          "capabilities": {"connections": True, "remote_browsing": True, "transfers": False}})
 
@@ -116,9 +126,64 @@ async def check_updates_route(request: Request):
         return _error("Authentication required", 401)
     try:
         result = updates.check_latest_release()
+        result["can_install"] = bool(sys.platform.startswith("linux") and getattr(sys, "frozen", False)
+                                     and (Path(sys.executable).resolve().parent / "transferiq-updater").is_file())
     except updates.ReleaseCheckUnavailable:
         return _error("Release service is temporarily unavailable", 503)
     response = JSONResponse({"data": result, "meta": _meta()})
+    response.headers["Cache-Control"] = "no-store"
+    return response
+
+
+@app.post(API + "/updates/apply")
+async def apply_update_route(request: Request):
+    if not _secure_request(request):
+        return _error("HTTPS is required for update installation", 400)
+    _, session = _session(request)
+    if session is None:
+        return _error("Authentication required", 401)
+    if not _csrf_valid(request):
+        return _error("CSRF validation failed", 403)
+    if not sys.platform.startswith("linux") or not getattr(sys, "frozen", False):
+        return _error("In-app installation is available only in the installed Linux desktop build", 501)
+    install_dir = Path(sys.executable).resolve().parent
+    helper = install_dir / "transferiq-updater"
+    if not helper.is_file() or not os.access(helper, os.X_OK):
+        return _error("The installed build does not include the updater helper; install the updater-enabled bootstrap build first", 501)
+    try:
+        db = connect()
+        try:
+            active = db.execute(
+                """SELECT 1 FROM transfer_jobs WHERE owner_id=? AND deleted_at IS NULL
+                   AND state NOT IN ('COMPLETED','CANCELLED','FAILED','NEEDS_ATTENTION') LIMIT 1""",
+                (session["owner_id"],),
+            ).fetchone()
+        finally:
+            db.close()
+        if active:
+            return _error("Finish or reconcile active transfers before installing an update", 409)
+        release = updates.check_latest_release()
+    except updates.ReleaseCheckUnavailable:
+        return _error("Release service is temporarily unavailable", 503)
+    except Exception:
+        return _error("Unable to prepare the update safely", 500)
+    if not release.get("update_available"):
+        return _error("No verified stable update is currently available", 409)
+    port = int(os.environ.get("TRANSFERIQ_PORT", "8765"))
+    log_path = install_dir / "update.log"
+    try:
+        with log_path.open("ab") as log:
+            subprocess.Popen(
+                [str(helper), "--pid", str(os.getpid()), "--install-dir", str(install_dir),
+                 "--port", str(port), "--version", release["latest_version"],
+                 "--package-url", release["download_url"], "--checksum-url", release["checksum_url"]],
+                stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
+                start_new_session=True, close_fds=True,
+            )
+    except Exception:
+        return _error("Unable to start the verified update helper", 500)
+    response = JSONResponse({"data": {"state": "PREPARING", "version": release["latest_version"]},
+                             "meta": _meta()}, status_code=202)
     response.headers["Cache-Control"] = "no-store"
     return response
 
@@ -127,9 +192,9 @@ async def check_updates_route(request: Request):
 async def local_setup_proof(request: Request):
     """Deliver first-run proof only to the same-origin local browser UI."""
     client = request.client
-    if (request.url.hostname != "localhost" or client is None
+    if (not _is_loopback_hostname(request.url.hostname) or client is None
             or request.url.scheme not in {"http", "https"}):
-        return _error("Local setup is available only through localhost", 403)
+        return _error("Local setup is available only through a loopback address", 403)
     try:
         if not ipaddress.ip_address(client.host).is_loopback:
             return _error("Local setup is available only to a loopback client", 403)
@@ -457,8 +522,8 @@ async def browse_remote_route(connection_id: str, request: Request, path: str = 
 @app.post(API + "/files/roots/selection")
 async def create_local_root_selection_route(request: Request):
     """Open a native folder picker and issue a short-lived opaque selection handle."""
-    if request.url.hostname != "localhost" or not _secure_request(request):
-        return _error("Native folder selection is available only from the local localhost app", 403)
+    if not _is_loopback_hostname(request.url.hostname) or not _secure_request(request):
+        return _error("Native folder selection is available only from the local loopback app", 403)
     client = request.client
     try:
         if client is None or not ipaddress.ip_address(client.host).is_loopback:
@@ -492,8 +557,8 @@ async def create_local_root_selection_route(request: Request):
 @app.post(API + "/files/roots")
 async def register_local_root_route(request: Request):
     """Consume a native picker capability; browser-supplied paths are never accepted."""
-    if request.url.hostname != "localhost" or not _secure_request(request):
-        return _error("Folder grants can be registered only by the local localhost app", 403)
+    if not _is_loopback_hostname(request.url.hostname) or not _secure_request(request):
+        return _error("Folder grants can be registered only by the local loopback app", 403)
     client = request.client
     try:
         if client is None or not ipaddress.ip_address(client.host).is_loopback:

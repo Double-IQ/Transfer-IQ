@@ -303,7 +303,7 @@ def test_native_folder_picker_is_unavailable_to_remote_https_hosts():
     )
     assert response.status_code == 403
     assert response.json()["error"]["message"] == (
-        "Native folder selection is available only from the local localhost app"
+        "Native folder selection is available only from the local loopback app"
     )
 
 
@@ -357,3 +357,19 @@ def test_local_root_routes_refuse_plain_http():
     response = client.get("/api/v1/files/local/not-a-root")
     assert response.status_code == 400
     assert response.json()["error"]["message"] == "HTTPS is required for local filesystem access"
+
+
+def test_update_apply_requires_authenticated_session():
+    secure_client = TestClient(app, base_url="https://testserver")
+    response = secure_client.post("/api/v1/updates/apply", json={})
+    assert response.status_code == 401
+    assert response.json()["error"]["message"] == "Authentication required"
+
+
+def test_loopback_ip_origin_is_accepted_over_http():
+    local_client = TestClient(
+        app, base_url="http://127.0.0.1:8765", client=("127.0.0.1", 50123)
+    )
+    response = local_client.get("/api/v1/connections/not-a-profile/browse")
+    assert response.status_code == 401
+    assert response.json()["error"]["message"] == "Authentication required"
