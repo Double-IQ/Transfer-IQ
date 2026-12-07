@@ -360,7 +360,7 @@ def test_local_root_routes_refuse_plain_http():
 
 
 def test_update_apply_requires_authenticated_session():
-    secure_client = TestClient(app, base_url="https://testserver")
+    secure_client = TestClient(app, base_url="https://localhost:8765", client=("127.0.0.1", 50123))
     response = secure_client.post("/api/v1/updates/apply", json={})
     assert response.status_code == 401
     assert response.json()["error"]["message"] == "Authentication required"
