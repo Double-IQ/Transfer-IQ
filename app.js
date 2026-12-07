@@ -76,7 +76,7 @@
     renderSiteManager();
   }
   function renderSiteManager(){
-    const list=$("savedSites");if(!list)return;list.replaceChildren();
+    const list=$("savedSites");if(!list)return;list.replaceChildren();$("savedSiteCount").textContent=sites.length+" saved "+(sites.length===1?"connection":"connections");
     if(!sites.length){const empty=document.createElement("div");empty.className="empty-state";empty.textContent="No saved connections yet. Select New connection to add your first server.";list.append(empty);return;}
     sites.forEach(site=>{
       const row=document.createElement("div");row.className="saved-site-row";
@@ -135,7 +135,7 @@
     }catch(e){alert("Could not delete connection: "+e.message);if(/version conflict/i.test(e.message))await loadProfiles();}
   }
   $("newSite").addEventListener("click",openSiteDialog);
-  $("openSites").addEventListener("click",openSiteDialog);
+  $("openSites").addEventListener("click",()=>document.querySelector('[data-view="sites"]').click());
   $("engineConnect").addEventListener("click",async()=>{await checkEngine();try{if(await ensureLogin()){await loadProfiles();await refreshQueue();await refreshLocalRoots();}}catch(e){alert(e.message);}});
   $("protocol").addEventListener("change",()=>{$("port").value=$("protocol").value==="SFTP"?"22":"21";});
   $("siteForm").addEventListener("submit",async event=>{
