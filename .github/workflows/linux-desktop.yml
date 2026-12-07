@@ -4,6 +4,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
+    tags: ["v*"]
     paths:
       - "engine/**"
       - "database/migrations/**"
@@ -17,7 +18,7 @@ on:
       - ".github/workflows/linux-desktop.yml"
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   linux-x86_64:
@@ -97,6 +98,15 @@ jobs:
           assert applied >= 5, f"expected at least five migrations, found {applied}"
           db.close()
           PY
+
+      - name: Generate release checksum
+        run: sha256sum dist/TransferIQ-Linux-x86_64.zip > dist/SHA256SUMS
+
+      - name: Publish versioned Linux release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" dist/TransferIQ-Linux-x86_64.zip dist/SHA256SUMS --title "TransferIQ $GITHUB_REF_NAME" --generate-notes
 
       - name: Upload Linux desktop package
         uses: actions/upload-artifact@v4
