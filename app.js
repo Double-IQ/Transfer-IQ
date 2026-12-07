@@ -43,12 +43,15 @@
     if(!response.ok){let msg="Request failed ("+response.status+")";try{msg=(await response.json()).error?.message||msg;}catch(_){}throw new Error(msg);}
     return response.status===204?null:response.json();
   }
+  function isLoopbackHost(){
+    return isLoopbackHost() || location.hostname==="127.0.0.1" || location.hostname==="[::1]" || location.hostname==="::1";
+  }
   function isSecureEngineOrigin(){
-    return location.protocol==="https:" || (location.protocol==="http:" && location.hostname==="localhost");
+    return location.protocol==="https:" || (location.protocol==="http:" && isLoopbackHost());
   }
   async function ensureLogin(){
     try{await api("/auth/session");authenticated=true;updateTransferActions();return true;}catch(e){if(!/Authentication required/.test(e.message))throw e;}
-    if(location.hostname==="localhost"){
+    if(isLoopbackHost()){
       try{
         const bootstrap=await api("/auth/local-setup-proof",{method:"POST"});
         const display_name=prompt("Welcome to TransferIQ. Choose an owner name:","TransferIQ Owner");
@@ -234,7 +237,7 @@
     }catch(e){showLocalMessage("Local folders unavailable",e.message);}
   }
   async function chooseLocalFolder(){
-    if(location.hostname!=="localhost"){showLocalMessage("Local engine required","Folder selection is available only when this app is opened from the local TransferIQ engine.");return;}
+    if(!isLoopbackHost()){showLocalMessage("Local engine required","Folder selection is available only when this app is opened from the local TransferIQ engine.");return;}
     if(!window.confirm("TransferIQ will be able to list and read files, and create or rename files inside the folder you choose. It will not be granted delete access. Continue to the folder picker?"))return;
     if(!await ensureLogin())return;
     await refreshLocalRoots();
@@ -250,7 +253,7 @@
       await refreshLocalRoots();
       await browseLocal(result.data.id,".");
     }catch(e){showLocalMessage("Could not add folder",e.message);}
-    finally{button.disabled=location.hostname!=="localhost";}
+    finally{button.disabled=!isLoopbackHost();}
   }
   async function browseLocal(rootId,path="."){
     try{
