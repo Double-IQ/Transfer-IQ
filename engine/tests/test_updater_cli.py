@@ -39,3 +39,30 @@ def test_checksum_manifest_is_enforced(tmp_path):
         assert "checksum mismatch" in str(exc)
     else:
         raise AssertionError("invalid checksum was accepted")
+
+
+def test_database_backup_can_restore_pre_update_state(tmp_path, monkeypatch):
+    import sqlite3
+    data_dir=tmp_path/"private-data"
+    data_dir.mkdir()
+    database=data_dir/"transferiq.sqlite3"
+    connection=sqlite3.connect(database)
+    connection.execute("CREATE TABLE sample(value TEXT)")
+    connection.execute("INSERT INTO sample VALUES('before')")
+    connection.commit()
+    connection.close()
+    monkeypatch.setenv("TRANSFERIQ_DATA_DIR",str(data_dir))
+    backup_dir=tmp_path/"backup"
+    backup_dir.mkdir(mode=0o700)
+    snapshot,source=updater_cli._backup_database(backup_dir)
+    assert source==database
+    assert snapshot.stat().st_mode & 0o777 == 0o600
+    connection=sqlite3.connect(database)
+    connection.execute("INSERT INTO sample VALUES('after')")
+    connection.commit()
+    connection.close()
+    updater_cli._restore_database(snapshot,database)
+    connection=sqlite3.connect(database)
+    values=[row[0] for row in connection.execute("SELECT value FROM sample")]
+    connection.close()
+    assert values==["before"]

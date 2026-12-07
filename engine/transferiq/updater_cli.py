@@ -1,6 +1,6 @@
 """Verified Linux updater helper; runs outside the engine process."""
 from __future__ import annotations
-import argparse, hashlib, json, os, shutil, signal, subprocess, sys, time, urllib.parse, urllib.request, uuid, zipfile
+import argparse, hashlib, json, os, shutil, signal, sqlite3, subprocess, sys, time, urllib.parse, urllib.request, uuid, zipfile
 from pathlib import Path, PurePosixPath
 
 MAX_PACKAGE_BYTES = 250 * 1024 * 1024
@@ -91,6 +91,41 @@ def _launch(engine: Path, port: int, log_path: Path):
     try: return subprocess.Popen([str(engine)], cwd=str(engine.parent), env=env, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, start_new_session=True, close_fds=True)
     finally: log.close()
 
+def _database_location() -> Path:
+    configured = os.environ.get("TRANSFERIQ_DATA_DIR")
+    root = Path(configured).expanduser() if configured else Path.home() / ".local" / "share" / "transferiq"
+    return root / "transferiq.sqlite3"
+
+
+def _backup_database(backup_dir: Path):
+    source_path = _database_location()
+    if not source_path.is_file():
+        return None
+    snapshot = backup_dir / "transferiq.sqlite3"
+    source = sqlite3.connect(str(source_path), timeout=10)
+    target = sqlite3.connect(str(snapshot), timeout=10)
+    try:
+        source.backup(target)
+        result = target.execute("PRAGMA integrity_check").fetchone()[0]
+        if result != "ok":
+            raise RuntimeError("Pre-update database backup failed its integrity check")
+    finally:
+        target.close()
+        source.close()
+    snapshot.chmod(0o600)
+    return snapshot, source_path
+
+
+def _restore_database(snapshot: Path, destination: Path) -> None:
+    destination.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    staged = destination.with_name(destination.name + ".rollback-" + uuid.uuid4().hex)
+    shutil.copy2(snapshot, staged)
+    staged.chmod(0o600)
+    os.replace(staged, destination)
+    Path(str(destination) + "-wal").unlink(missing_ok=True)
+    Path(str(destination) + "-shm").unlink(missing_ok=True)
+
+
 def apply_update(pid: int, install_dir: Path, port: int, version: str, package_url: str, checksum_url: str) -> None:
     install_dir = install_dir.resolve()
     if not install_dir.is_dir() or any(not (install_dir / name).is_file() for name in EXPECTED_FILES):
@@ -105,6 +140,7 @@ def apply_update(pid: int, install_dir: Path, port: int, version: str, package_u
     _verify_checksum(package, manifest)
     _extract_verified(package, stage)
     for name in EXPECTED_FILES: shutil.copy2(install_dir / name, backup / name)
+    database_backup = _backup_database(backup)
     try:
         running_exe = Path(os.readlink(f"/proc/{pid}/exe")).resolve()
     except OSError as exc:
@@ -127,6 +163,9 @@ def apply_update(pid: int, install_dir: Path, port: int, version: str, package_u
             raise RuntimeError("Updated engine failed its versioned health check")
     except Exception:
         for name in reversed(replaced): os.replace(backup / name, install_dir / name)
+        if database_backup is not None:
+            snapshot, database_path = database_backup
+            _restore_database(snapshot, database_path)
         _launch(install_dir / "transferiq-engine", port, install_dir / "update.log")
         raise
     (transaction / "SUCCESS").write_text(version, encoding="utf-8")
