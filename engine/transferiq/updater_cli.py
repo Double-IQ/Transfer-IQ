@@ -1,6 +1,6 @@
 """Verified Linux updater helper; runs outside the engine process."""
 from __future__ import annotations
-import argparse, hashlib, json, os, shutil, subprocess, sys, time, urllib.parse, urllib.request, uuid, zipfile
+import argparse, hashlib, json, os, shutil, signal, subprocess, sys, time, urllib.parse, urllib.request, uuid, zipfile
 from pathlib import Path, PurePosixPath
 
 MAX_PACKAGE_BYTES = 250 * 1024 * 1024
@@ -105,6 +105,13 @@ def apply_update(pid: int, install_dir: Path, port: int, version: str, package_u
     _verify_checksum(package, manifest)
     _extract_verified(package, stage)
     for name in EXPECTED_FILES: shutil.copy2(install_dir / name, backup / name)
+    try:
+        running_exe = Path(os.readlink(f"/proc/{pid}/exe")).resolve()
+    except OSError as exc:
+        raise RuntimeError("Cannot verify the running TransferIQ engine process") from exc
+    if running_exe != (install_dir / "transferiq-engine").resolve():
+        raise RuntimeError("The requested process is not this TransferIQ installation")
+    os.kill(pid, signal.SIGTERM)
     _wait_for_exit(pid)
     replaced = []
     try:
