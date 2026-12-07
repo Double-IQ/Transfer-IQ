@@ -44,7 +44,7 @@
     return response.status===204?null:response.json();
   }
   function isLoopbackHost(){
-    return isLoopbackHost() || location.hostname==="127.0.0.1" || location.hostname==="[::1]" || location.hostname==="::1";
+    return location.hostname==="localhost" || location.hostname==="127.0.0.1" || location.hostname==="[::1]" || location.hostname==="::1";
   }
   function isSecureEngineOrigin(){
     return location.protocol==="https:" || (location.protocol==="http:" && isLoopbackHost());
