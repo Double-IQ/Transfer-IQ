@@ -2,6 +2,7 @@
   const $ = (id) => document.getElementById(id);
   const dialog = $("siteDialog");
   const sites = [];
+  let editingSite = null;
   let authenticated = false;
   let currentLocalRoot = null;
   let currentLocalPath = ".";
@@ -72,6 +73,22 @@
   function renderProfiles(){
     const select=$("connectionSelect");select.replaceChildren(new Option("Select a saved connection",""));
     sites.forEach(site=>select.append(new Option(site.name+" · "+site.protocol.toUpperCase(),site.id)));
+    renderSiteManager();
+  }
+  function renderSiteManager(){
+    const list=$("savedSites");if(!list)return;list.replaceChildren();
+    if(!sites.length){const empty=document.createElement("div");empty.className="empty-state";empty.textContent="No saved connections yet. Select New connection to add your first server.";list.append(empty);return;}
+    sites.forEach(site=>{
+      const row=document.createElement("div");row.className="saved-site-row";
+      const info=document.createElement("div");info.className="saved-site-info";
+      const name=document.createElement("strong");name.textContent=site.name;
+      const details=document.createElement("span");details.textContent=site.protocol.toUpperCase()+" · "+site.username+"@"+site.host+":"+site.port+(site.secret_configured?" · Password saved":" · No password saved");
+      info.append(name,details);
+      const actions=document.createElement("div");actions.className="saved-site-actions";
+      const edit=document.createElement("button");edit.type="button";edit.className="outline-button";edit.textContent="Edit";edit.addEventListener("click",()=>openEditSite(site.id));
+      const remove=document.createElement("button");remove.type="button";remove.className="outline-button danger-button";remove.textContent="Delete";remove.addEventListener("click",()=>deleteSite(site));
+      actions.append(edit,remove);row.append(info,actions);list.append(row);
+    });
   }
   async function loadProfiles(){
     if(!authenticated)return;
@@ -100,7 +117,23 @@
     }catch(e){$("queueEmpty").hidden=false;$("queueEmpty").textContent="Could not load transfer queue: "+e.message;}
     finally{queueRefreshInFlight=false;}
   }
-  function openSiteDialog(){ $("siteForm").reset();$("dialogTitle").textContent="New connection";$("port").value=$("protocol").value==="SFTP"?"22":"21";dialog.showModal();}
+  function openSiteDialog(){ editingSite=null;$("siteForm").reset();$("dialogTitle").textContent="New connection";$("protocol").disabled=false;$("password").required=false;$("password").placeholder="Password is stored only in the secure OS vault";$("saveSite").textContent="Save profile";$("port").value=$("protocol").value==="SFTP"?"22":"21";dialog.showModal(); }
+  function openEditSite(id){
+    const site=sites.find(item=>item.id===id);if(!site)return;editingSite=site;
+    $("siteForm").reset();$("dialogTitle").textContent="Edit connection";$("siteName").value=site.name;
+    $("protocol").value=site.protocol==="ftp"?"FTP":site.protocol==="ftps_explicit"?"FTPS":"SFTP";
+    $("protocol").disabled=true;$("host").value=site.host;$("port").value=site.port;$("username").value=site.username;
+    $("password").required=false;$("password").placeholder="Leave blank to keep the saved password";
+    $("saveSite").textContent="Update connection";dialog.showModal();
+  }
+  async function deleteSite(site){
+    if(!window.confirm("Delete the saved connection “"+site.name+"”? This removes its saved profile and stored credential. Existing transfer history is not deleted."))return;
+    try{
+      await api("/connections/"+encodeURIComponent(site.id),{method:"DELETE",headers:{"If-Match":String(site.version)}});
+      if($("connectionSelect").value===site.id){$("connectionSelect").value="";$("connectionSelect").dispatchEvent(new Event("change"));}
+      await loadProfiles();
+    }catch(e){alert("Could not delete connection: "+e.message);if(/version conflict/i.test(e.message))await loadProfiles();}
+  }
   $("newSite").addEventListener("click",openSiteDialog);
   $("openSites").addEventListener("click",openSiteDialog);
   $("engineConnect").addEventListener("click",async()=>{await checkEngine();try{if(await ensureLogin()){await loadProfiles();await refreshQueue();await refreshLocalRoots();}}catch(e){alert(e.message);}});
@@ -112,16 +145,23 @@
     try{
       if(!isSecureEngineOrigin()){alert("Profile login and saving require HTTPS, or the trusted same-origin localhost app.");return;}
       if(!await ensureLogin())return;
-      const result=await api("/connections",{method:"POST",body:JSON.stringify(site)});
-      const saved=result.data;const password=$("password").value;
+      const password=$("password").value;
+      let saved;
+      if(editingSite){
+        const patch={name:site.name,host:site.host,port:site.port,username:site.username};
+        const result=await api("/connections/"+encodeURIComponent(editingSite.id),{method:"PATCH",headers:{"If-Match":String(editingSite.version)},body:JSON.stringify(patch)});
+        saved=result.data;
+      }else{
+        const result=await api("/connections",{method:"POST",body:JSON.stringify(site)});saved=result.data;
+      }
       if(password){
         try{await api("/connections/"+encodeURIComponent(saved.id)+"/credential",{method:"POST",body:JSON.stringify({method:"password",password})});}
-        catch(e){alert("Profile saved, but its password was not stored in the secure OS vault: "+e.message);}
+        catch(e){alert((editingSite?"Connection updated":"Profile saved")+", but its password was not updated in the secure OS vault: "+e.message);}
       }
-      dialog.close();await loadProfiles();
+      dialog.close();editingSite=null;await loadProfiles();
       $("pageTitle").textContent="Site Manager";
       $("pageSubtitle").textContent="Saved profiles are stored in the engine. Select one and use Connect / Refresh to browse remote files; durable transfer jobs can now be queued; execution is being completed.";
-      $("password").value="";
+      $("password").value="";$("protocol").disabled=false;
     }catch(e){alert("Could not save connection: "+e.message);}
   });
   function currentSite(){return sites.find(x=>x.id===$("connectionSelect").value);}
@@ -288,7 +328,9 @@
   document.querySelectorAll(".nav-item").forEach(button=>button.addEventListener("click",()=>{
     document.querySelectorAll(".nav-item").forEach(item=>item.classList.toggle("active",item===button));
     const [title,subtitle]=pages[button.dataset.view];$("pageTitle").textContent=title;$("pageSubtitle").textContent=subtitle;
-    if(button.dataset.view==="sites")loadProfiles();
+    const view=button.dataset.view;
+    $("siteManagerPanel").hidden=view!=="sites";$("panes").hidden=view==="sites";$("queuePanel").hidden=view==="sites";$("newSite").hidden=view!=="sites";
+    if(view==="sites")loadProfiles();
     if(button.dataset.view==="queue"||button.dataset.view==="history")refreshQueue();
   }));
   $("chooseFiles").addEventListener("click",()=>{});

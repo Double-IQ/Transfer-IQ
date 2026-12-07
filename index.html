@@ -31,7 +31,8 @@
       <div class="connection-field"><label>ENGINE</label><span class="field-value" id="engineMode">Not connected</span></div>
       <button class="outline-button" id="openSites">Manage sites</button>
     </section>
-    <section class="panes">
+    <section class="site-manager-panel" id="siteManagerPanel" hidden><div class="pane-head"><div><span class="pane-kicker">SAVED CONNECTIONS</span><h2>Your servers</h2></div><span class="queue-count" id="savedSiteCount">Manage profiles</span></div><div id="savedSites" class="saved-sites-list"><div class="empty-state">Connect to your engine to load saved connections.</div></div></section>
+    <section class="panes" id="panes">
       <article class="pane">
         <div class="pane-head"><div><span class="pane-kicker">LOCAL</span><h2>My computer</h2></div><span class="pane-path" id="localPath">Browser-selected files</span></div>
         <div class="file-toolbar"><button id="chooseFiles" class="outline-button" disabled>Choose files</button><button id="chooseFolder" class="outline-button" disabled>＋ Add folder</button><button id="parentLocal" class="outline-button" disabled>↑ Up</button><button id="uploadSelected" class="primary-button" disabled>↑ Upload selected</button></div>
@@ -43,7 +44,7 @@
         <div class="file-list" id="remoteFiles"><div class="empty-state"><span class="empty-icon">⌁</span><strong>No server connected</strong><p>Choose a saved site and connect to view its remote files.</p></div></div>
       </article>
     </section>
-    <section class="queue-panel">
+    <section class="queue-panel" id="queuePanel">
       <div class="queue-head"><div><span class="pane-kicker">ACTIVITY</span><h2>Transfer queue</h2></div><span class="queue-count" id="queueCount">0 items</span></div>
       <div class="queue-empty" id="queueEmpty">Your transfers will appear here when the engine is connected.</div><div class="transfer-notice" id="transferNotice" hidden></div>
       <div class="queue-table-wrap"><table><thead><tr><th>FILE</th><th>DIRECTION</th><th>STATUS</th><th>PROGRESS</th></tr></thead><tbody id="queueRows"></tbody></table></div>
