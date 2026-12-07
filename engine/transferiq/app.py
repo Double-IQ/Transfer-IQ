@@ -126,6 +126,8 @@ async def check_updates_route(request: Request):
         return _error("Authentication required", 401)
     try:
         result = updates.check_latest_release()
+        result["can_install"] = bool(sys.platform.startswith("linux") and getattr(sys, "frozen", False)
+                                     and (Path(sys.executable).resolve().parent / "transferiq-updater").is_file())
     except updates.ReleaseCheckUnavailable:
         return _error("Release service is temporarily unavailable", 503)
     response = JSONResponse({"data": result, "meta": _meta()})

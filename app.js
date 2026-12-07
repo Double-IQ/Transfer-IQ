@@ -50,7 +50,7 @@
     return location.protocol==="https:" || (location.protocol==="http:" && isLoopbackHost());
   }
   async function ensureLogin(){
-    try{await api("/auth/session");authenticated=true;updateTransferActions();return true;}catch(e){if(!/Authentication required/.test(e.message))throw e;}
+    try{await api("/auth/session");authenticated=true;updateTransferActions();checkForUpdates(true);return true;}catch(e){if(!/Authentication required/.test(e.message))throw e;}
     if(isLoopbackHost()){
       try{
         const bootstrap=await api("/auth/local-setup-proof",{method:"POST"});
@@ -70,7 +70,7 @@
     const password=prompt("TransferIQ engine login password:");
     if(password===null)return false;
     await api("/auth/login",{method:"POST",body:JSON.stringify({password})});
-    authenticated=true;updateTransferActions();return true;
+    authenticated=true;updateTransferActions();checkForUpdates(true);return true;
   }
   function protocolValue(){return $("protocol").value==="FTP"?"ftp":$("protocol").value==="FTPS"?"ftps_explicit":"sftp";}
   function renderProfiles(){
