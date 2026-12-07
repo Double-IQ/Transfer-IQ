@@ -4,6 +4,7 @@
   const sites = [];
   let editingSite = null;
   let authenticated = false;
+  let updateCheckStarted = false;
   let currentLocalRoot = null;
   let currentLocalPath = ".";
   let selectedLocalPath = null;
@@ -50,7 +51,7 @@
     return location.protocol==="https:" || (location.protocol==="http:" && isLoopbackHost());
   }
   async function ensureLogin(){
-    try{await api("/auth/session");authenticated=true;updateTransferActions();checkForUpdates(true);return true;}catch(e){if(!/Authentication required/.test(e.message))throw e;}
+    try{await api("/auth/session");authenticated=true;updateTransferActions();triggerUpdateCheck();return true;}catch(e){if(!/Authentication required/.test(e.message))throw e;}
     if(isLoopbackHost()){
       try{
         const bootstrap=await api("/auth/local-setup-proof",{method:"POST"});
