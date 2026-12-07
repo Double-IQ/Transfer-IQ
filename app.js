@@ -64,7 +64,7 @@
         if(confirmation===null)return false;
         if(password!==confirmation){alert("The passwords do not match.");return false;}
         await api("/auth/setup",{method:"POST",body:JSON.stringify({setup_proof:bootstrap.data.setup_proof,password,display_name})});
-        authenticated=true;updateTransferActions();return true;
+        authenticated=true;updateTransferActions();triggerUpdateCheck();return true;
       }catch(e){
         if(!/Owner setup is already complete/.test(e.message))throw e;
       }
