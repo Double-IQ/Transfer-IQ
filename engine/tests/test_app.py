@@ -303,7 +303,7 @@ def test_native_folder_picker_is_unavailable_to_remote_https_hosts():
     )
     assert response.status_code == 403
     assert response.json()["error"]["message"] == (
-        "Native folder selection is available only from the local localhost app"
+        "Native folder selection is available only from the local loopback app"
     )
 
 
