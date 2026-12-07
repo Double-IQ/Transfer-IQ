@@ -72,7 +72,7 @@
     const password=prompt("TransferIQ engine login password:");
     if(password===null)return false;
     await api("/auth/login",{method:"POST",body:JSON.stringify({password})});
-    authenticated=true;updateTransferActions();checkForUpdates(true);return true;
+    authenticated=true;updateTransferActions();triggerUpdateCheck();return true;
   }
   function protocolValue(){return $("protocol").value==="FTP"?"ftp":$("protocol").value==="FTPS"?"ftps_explicit":"sftp";}
   function renderProfiles(){
