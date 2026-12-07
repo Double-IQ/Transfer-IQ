@@ -9,6 +9,7 @@ datas = [
     (str(ROOT / "app.js"), "."),
     (str(ROOT / "manifest.webmanifest"), "."),
     (str(ROOT / "sw.js"), "."),
+    (str(ROOT / "VERSION"), "."),
 ]
 datas += [
     (str(migration), "database/migrations")
