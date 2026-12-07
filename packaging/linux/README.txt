@@ -8,7 +8,7 @@ INSTALL
 5. The engine starts on loopback only and opens http://localhost:8765 in your browser.
 
 IMPORTANT
-- Keep transferiq-picker in the same folder as transferiq-engine in the extracted archive. The installer copies both together.
+- Keep transferiq-picker and transferiq-updater beside transferiq-engine in the extracted archive. The installer copies all three together.
 - Do not run the engine as root and do not expose its port to your LAN.
 - The local data directory is ~/.local/share/transferiq.
 - The application binds to 127.0.0.1 only. Remote protected deployments require HTTPS.
@@ -18,3 +18,8 @@ IMPORTANT
 
 UNINSTALL
 Remove the "TransferIQ" application entry from ~/.local/share/applications and the installed binaries from ~/.local/opt/transferiq. Keep ~/.local/share/transferiq if you want to retain your account, profiles and transfer history.
+
+IN-APP UPDATES
+- Once installed from an updater-enabled release, use Check updates and Install update in the TransferIQ header.
+- Updates are downloaded to a private staging directory and SHA-256 verified before the engine is stopped. The helper retains the previous binaries and restores them if the new engine fails its versioned health check.
+- Updates are blocked while transfers are queued or running. The private data directory and OS credential vault are outside the update transaction.
