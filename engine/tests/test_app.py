@@ -364,3 +364,12 @@ def test_update_apply_requires_authenticated_session():
     response = secure_client.post("/api/v1/updates/apply", json={})
     assert response.status_code == 401
     assert response.json()["error"]["message"] == "Authentication required"
+
+
+def test_loopback_ip_origin_is_accepted_over_http():
+    local_client = TestClient(
+        app, base_url="http://127.0.0.1:8765", client=("127.0.0.1", 50123)
+    )
+    response = local_client.get("/api/v1/connections/not-a-profile/browse")
+    assert response.status_code == 401
+    assert response.json()["error"]["message"] == "Authentication required"

@@ -55,6 +55,15 @@ def _error(detail: str, status: int):
     return JSONResponse({"error": {"message": detail}, "meta": _meta()}, status_code=status)
 
 
+def _is_loopback_hostname(hostname: str | None) -> bool:
+    if hostname == "localhost":
+        return True
+    try:
+        return bool(hostname and ipaddress.ip_address(hostname).is_loopback)
+    except ValueError:
+        return False
+
+
 def _secure_request(request: Request) -> bool:
     """Accept HTTPS remotely and the browser-trustworthy localhost origin locally.
 
@@ -64,7 +73,7 @@ def _secure_request(request: Request) -> bool:
     """
     if request.url.scheme == "https":
         return True
-    if request.url.scheme != "http" or request.url.hostname != "localhost":
+    if request.url.scheme != "http" or not _is_loopback_hostname(request.url.hostname):
         return False
     client = request.client
     if client is None:
@@ -174,7 +183,7 @@ async def apply_update_route(request: Request):
 async def local_setup_proof(request: Request):
     """Deliver first-run proof only to the same-origin local browser UI."""
     client = request.client
-    if (request.url.hostname != "localhost" or client is None
+    if (not _is_loopback_hostname(request.url.hostname) or client is None
             or request.url.scheme not in {"http", "https"}):
         return _error("Local setup is available only through localhost", 403)
     try:
@@ -504,7 +513,7 @@ async def browse_remote_route(connection_id: str, request: Request, path: str = 
 @app.post(API + "/files/roots/selection")
 async def create_local_root_selection_route(request: Request):
     """Open a native folder picker and issue a short-lived opaque selection handle."""
-    if request.url.hostname != "localhost" or not _secure_request(request):
+    if not _is_loopback_hostname(request.url.hostname) or not _secure_request(request):
         return _error("Native folder selection is available only from the local localhost app", 403)
     client = request.client
     try:
@@ -539,7 +548,7 @@ async def create_local_root_selection_route(request: Request):
 @app.post(API + "/files/roots")
 async def register_local_root_route(request: Request):
     """Consume a native picker capability; browser-supplied paths are never accepted."""
-    if request.url.hostname != "localhost" or not _secure_request(request):
+    if not _is_loopback_hostname(request.url.hostname) or not _secure_request(request):
         return _error("Folder grants can be registered only by the local localhost app", 403)
     client = request.client
     try:
