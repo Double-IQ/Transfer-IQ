@@ -357,3 +357,10 @@ def test_local_root_routes_refuse_plain_http():
     response = client.get("/api/v1/files/local/not-a-root")
     assert response.status_code == 400
     assert response.json()["error"]["message"] == "HTTPS is required for local filesystem access"
+
+
+def test_update_apply_requires_authenticated_session():
+    secure_client = TestClient(app, base_url="https://testserver")
+    response = secure_client.post("/api/v1/updates/apply", json={})
+    assert response.status_code == 401
+    assert response.json()["error"]["message"] == "Authentication required"
