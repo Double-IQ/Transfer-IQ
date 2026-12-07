@@ -65,9 +65,9 @@ def _is_loopback_hostname(hostname: str | None) -> bool:
 
 
 def _secure_request(request: Request) -> bool:
-    """Accept HTTPS remotely and the browser-trustworthy localhost origin locally.
+    """Accept HTTPS remotely and browser-trustworthy loopback origins locally.
 
-    The local exception is deliberately narrow: exact localhost hostname,
+    The local exception is deliberately narrow: localhost or a loopback IP,
     plain HTTP only, and a loopback TCP peer. This supports a same-origin
     local PWA without treating arbitrary HTTP hosts or LAN clients as trusted.
     """
@@ -149,8 +149,15 @@ async def apply_update_route(request: Request):
     if not helper.is_file() or not os.access(helper, os.X_OK):
         return _error("The installed build does not include the updater helper; install the updater-enabled bootstrap build first", 501)
     try:
-        jobs = transfers.list_transfers(session["owner_id"], limit=200)
-        active = [job for job in jobs if job["state"] not in {"COMPLETED", "CANCELLED", "FAILED", "NEEDS_ATTENTION"}]
+        db = connect()
+        try:
+            active = db.execute(
+                """SELECT 1 FROM transfer_jobs WHERE owner_id=? AND deleted_at IS NULL
+                   AND state NOT IN ('COMPLETED','CANCELLED','FAILED','NEEDS_ATTENTION') LIMIT 1""",
+                (session["owner_id"],),
+            ).fetchone()
+        finally:
+            db.close()
         if active:
             return _error("Finish or reconcile active transfers before installing an update", 409)
         release = updates.check_latest_release()
@@ -185,7 +192,7 @@ async def local_setup_proof(request: Request):
     client = request.client
     if (not _is_loopback_hostname(request.url.hostname) or client is None
             or request.url.scheme not in {"http", "https"}):
-        return _error("Local setup is available only through localhost", 403)
+        return _error("Local setup is available only through a loopback address", 403)
     try:
         if not ipaddress.ip_address(client.host).is_loopback:
             return _error("Local setup is available only to a loopback client", 403)
@@ -514,7 +521,7 @@ async def browse_remote_route(connection_id: str, request: Request, path: str = 
 async def create_local_root_selection_route(request: Request):
     """Open a native folder picker and issue a short-lived opaque selection handle."""
     if not _is_loopback_hostname(request.url.hostname) or not _secure_request(request):
-        return _error("Native folder selection is available only from the local localhost app", 403)
+        return _error("Native folder selection is available only from the local loopback app", 403)
     client = request.client
     try:
         if client is None or not ipaddress.ip_address(client.host).is_loopback:
@@ -549,7 +556,7 @@ async def create_local_root_selection_route(request: Request):
 async def register_local_root_route(request: Request):
     """Consume a native picker capability; browser-supplied paths are never accepted."""
     if not _is_loopback_hostname(request.url.hostname) or not _secure_request(request):
-        return _error("Folder grants can be registered only by the local localhost app", 403)
+        return _error("Folder grants can be registered only by the local loopback app", 403)
     client = request.client
     try:
         if client is None or not ipaddress.ip_address(client.host).is_loopback:

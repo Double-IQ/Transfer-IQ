@@ -122,7 +122,7 @@ def apply_update(pid: int, install_dir: Path, port: int, version: str, package_u
         if not _health(port, version):
             try: candidate.terminate(); candidate.wait(timeout=5)
             except Exception:
-                try: candidate.kill()
+                try: candidate.kill(); candidate.wait(timeout=5)
                 except Exception: pass
             raise RuntimeError("Updated engine failed its versioned health check")
     except Exception:
