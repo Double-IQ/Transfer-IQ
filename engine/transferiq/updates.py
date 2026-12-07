@@ -19,7 +19,14 @@ def check_latest_release() -> dict:
     req=urllib.request.Request("https://api.github.com/repos/Double-IQ/Transfer-IQ/releases/latest",headers={"Accept":"application/vnd.github+json","User-Agent":"TransferIQ-Updater"})
     try:
         with urllib.request.urlopen(req,timeout=5) as response: release=json.loads(response.read(1_000_000).decode("utf-8"))
-    except (urllib.error.URLError,TimeoutError,OSError,ValueError) as exc: raise ReleaseCheckUnavailable from exc
+    except urllib.error.HTTPError as exc:
+        if exc.code == 404:
+            return {"current_version":current,"latest_version":None,"update_available":False,
+                    "download_url":None,"checksum_url":None,"release_notes":"",
+                    "release_url":None}
+        raise ReleaseCheckUnavailable from exc
+    except (urllib.error.URLError,TimeoutError,OSError,ValueError) as exc:
+        raise ReleaseCheckUnavailable from exc
     tag=str(release.get("tag_name",""))
     try: available=not release.get("draft") and not release.get("prerelease") and _version_key(tag)>_version_key(current)
     except ValueError: available=False
