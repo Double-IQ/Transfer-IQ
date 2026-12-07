@@ -11,6 +11,7 @@ import ipaddress
 import os
 import secrets
 import uuid
+from . import updates
 
 from fastapi import FastAPI, Request, Response
 from fastapi.responses import FileResponse, JSONResponse
@@ -106,6 +107,20 @@ async def health():
     return JSONResponse({"service": "TransferIQ Engine", "status": "ready", "persistence": "ready",
                          "worker": worker,
                          "capabilities": {"connections": True, "remote_browsing": True, "transfers": False}})
+
+
+@app.get(API + "/updates/check")
+async def check_updates_route(request: Request):
+    _, session = _session(request)
+    if session is None:
+        return _error("Authentication required", 401)
+    try:
+        result = updates.check_latest_release()
+    except updates.ReleaseCheckUnavailable:
+        return _error("Release service is temporarily unavailable", 503)
+    response = JSONResponse({"data": result, "meta": _meta()})
+    response.headers["Cache-Control"] = "no-store"
+    return response
 
 
 @app.post(API + "/auth/local-setup-proof")

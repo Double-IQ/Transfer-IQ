@@ -341,6 +341,23 @@
   $("parentLocal").addEventListener("click",()=>{if(currentLocalRoot)browseLocal(currentLocalRoot,parentLocalPath(currentLocalPath));});
   $("uploadSelected").addEventListener("click",()=>queueSelectedTransfer("upload"));
   $("downloadSelected").addEventListener("click",()=>queueSelectedTransfer("download"));
+  async function checkForUpdates(){
+    const button=$("checkUpdates"),status=$("updateStatus");
+    button.disabled=true;button.textContent="Checking…";status.textContent="Checking latest stable release…";
+    try{
+      const result=await api("/updates/check"),data=result.data;
+      if(data.update_available){
+        status.textContent="Update available · "+data.latest_version;
+        status.dataset.state="available";status.dataset.url=data.release_url||"";
+        status.title=data.release_notes||"A newer TransferIQ release is available.";
+      }else{
+        status.textContent=data.latest_version?"Up to date · "+data.current_version:"No stable release published yet";
+        status.dataset.state="current";status.dataset.url="";
+      }
+    }catch(error){status.textContent="Update check unavailable · "+error.message;status.dataset.state="error";}
+    finally{button.disabled=false;button.textContent="Check updates";}
+  }
+  $("checkUpdates").addEventListener("click",checkForUpdates);
   $("settingsButton").addEventListener("click",()=>alert("Engine settings will be available as the authenticated engine workflow is completed."));
   checkEngine();
   window.setInterval(()=>{if(authenticated)refreshQueue();},5000);
