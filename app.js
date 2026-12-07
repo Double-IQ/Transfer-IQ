@@ -160,8 +160,8 @@
       }
       dialog.close();editingSite=null;await loadProfiles();
       $("pageTitle").textContent="Site Manager";
-      $("pageSubtitle").textContent="Saved profiles are stored in the engine. Select one and use Connect / Refresh to browse remote files; durable transfer jobs can now be queued; execution is being completed.";
       $("password").value="";$("protocol").disabled=false;
+      document.querySelector('[data-view="sites"]').click();
     }catch(e){alert("Could not save connection: "+e.message);}
   });
   function currentSite(){return sites.find(x=>x.id===$("connectionSelect").value);}
