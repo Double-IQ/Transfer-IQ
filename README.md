@@ -12,6 +12,10 @@
 ---
 
 
+## Linux automatic-update work — 2026-12-07
+
+The Linux package currently installs a bundled engine and bundled PWA assets. A normal source change therefore cannot update an already-installed frozen engine by itself. The release pipeline is being extended to publish immutable, versioned Linux release assets with SHA-256 checksums. The next dependent work is the authenticated in-app release checker and a separate, rollback-capable per-user updater that verifies release metadata and checksums before replacing application binaries. User data under `~/.local/share/transferiq` must remain outside the application install directory and untouched by upgrades. Until the updater is complete, existing installations still require a package replacement for engine or bundled-asset changes.
+
 ## Immediate MVP implementation status — 2026-12-05
 
 The responsive PWA and FastAPI engine now have authenticated connection-profile workflows, secure remote browsing, durable transfer jobs, a standalone queue-worker loop, and first-pass staged upload/download execution. SQLite uses restrictive local permissions, WAL mode, foreign-key enforcement and checksum-verified migrations.
