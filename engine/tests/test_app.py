@@ -360,7 +360,7 @@ def test_local_root_routes_refuse_plain_http():
 
 
 def test_update_apply_requires_authenticated_session():
-    secure_client = TestClient(app, base_url="https://testserver")
+    secure_client = TestClient(app, base_url="https://localhost:8765", client=("127.0.0.1", 50123))
     response = secure_client.post("/api/v1/updates/apply", json={})
     assert response.status_code == 401
     assert response.json()["error"]["message"] == "Authentication required"
@@ -373,3 +373,14 @@ def test_loopback_ip_origin_is_accepted_over_http():
     response = local_client.get("/api/v1/connections/not-a-profile/browse")
     assert response.status_code == 401
     assert response.json()["error"]["message"] == "Authentication required"
+
+def test_update_apply_is_not_exposed_to_remote_https_clients():
+    remote_client = TestClient(
+        app, base_url="https://engine.example.test", client=("192.0.2.30", 50123)
+    )
+    response = remote_client.post(
+        "/api/v1/updates/apply", json={},
+        headers={"Origin": "https://engine.example.test"},
+    )
+    assert response.status_code == 403
+    assert response.json()["error"]["message"] == "In-app updates are available only through the local engine"

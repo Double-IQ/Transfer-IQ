@@ -126,8 +126,16 @@ async def check_updates_route(request: Request):
         return _error("Authentication required", 401)
     try:
         result = updates.check_latest_release()
-        result["can_install"] = bool(sys.platform.startswith("linux") and getattr(sys, "frozen", False)
-                                     and (Path(sys.executable).resolve().parent / "transferiq-updater").is_file())
+        client = request.client
+        try:
+            local_peer = client is not None and ipaddress.ip_address(client.host).is_loopback
+        except ValueError:
+            local_peer = False
+        result["can_install"] = bool(
+            _is_loopback_hostname(request.url.hostname) and local_peer
+            and sys.platform.startswith("linux") and getattr(sys, "frozen", False)
+            and (Path(sys.executable).resolve().parent / "transferiq-updater").is_file()
+        )
     except updates.ReleaseCheckUnavailable:
         return _error("Release service is temporarily unavailable", 503)
     response = JSONResponse({"data": result, "meta": _meta()})
@@ -139,6 +147,13 @@ async def check_updates_route(request: Request):
 async def apply_update_route(request: Request):
     if not _secure_request(request):
         return _error("HTTPS is required for update installation", 400)
+    client = request.client
+    try:
+        local_peer = client is not None and ipaddress.ip_address(client.host).is_loopback
+    except ValueError:
+        local_peer = False
+    if not _is_loopback_hostname(request.url.hostname) or not local_peer:
+        return _error("In-app updates are available only through the local engine", 403)
     _, session = _session(request)
     if session is None:
         return _error("Authentication required", 401)

@@ -368,7 +368,7 @@
     button.disabled=true;button.textContent="Preparing…";status.textContent="Downloading and verifying update package…";
     try{
       const result=await api("/updates/apply",{method:"POST",body:"{}"});
-      status.textContent="Update "+result.data.version+" is staged. The engine will restart automatically.";
+      status.textContent="Update "+result.data.version+" started. The engine will restart after package verification.";
       button.textContent="Restarting…";
     }catch(error){status.textContent="Update not started · "+error.message;button.disabled=false;button.textContent="Install update";}
   });

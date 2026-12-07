@@ -88,7 +88,7 @@ def _launch(engine: Path, port: int, log_path: Path):
     env = os.environ.copy()
     env.update({"TRANSFERIQ_PORT":str(port),"TRANSFERIQ_NO_BROWSER":"1"})
     log = log_path.open("ab")
-    try: return subprocess.Popen([str(engine)], cwd=str(engine.parent), env=env, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, start_new_session=True, close_fds=True)
+    try: return subprocess.Popen([str(engine)], cwd=os.getcwd(), env=env, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, start_new_session=True, close_fds=True)
     finally: log.close()
 
 def _database_location() -> Path:
