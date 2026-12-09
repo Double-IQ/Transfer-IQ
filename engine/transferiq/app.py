@@ -121,6 +121,13 @@ def _wake_embedded_worker() -> dict:
         return {"state": "disabled", "worker_id": None, "heartbeat_at": None,
                 "supervisor_running": False}
     with _worker_start_lock:
+        try:
+            # Some function hosts do not consistently run ASGI lifespan hooks.
+            # Make the health-triggered cold-start path safe in either case.
+            apply_migrations()
+        except Exception as exc:
+            return {"state": "unavailable", "worker_id": None, "heartbeat_at": None,
+                    "supervisor_running": False, "diagnostic": type(exc).__name__}
         supervisor = getattr(app.state, "worker_supervisor", None)
         if supervisor is None or not supervisor.running:
             supervisor = worker_supervisor.WorkerSupervisor()
