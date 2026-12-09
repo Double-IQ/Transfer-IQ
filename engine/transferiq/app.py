@@ -12,7 +12,7 @@ import os
 import secrets
 import subprocess
 import uuid
-from . import updates
+from . import updates, pwa_updates
 
 from fastapi import FastAPI, Request, Response
 from fastapi.responses import FileResponse, JSONResponse
@@ -23,6 +23,11 @@ from . import auth, connections, protocols, vault, transfers, filesystem, worker
 
 ROOT = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parents[2]))
 WEB = ROOT
+
+def web_root() -> Path:
+    installed = pwa_updates.installed_web_root()
+    return installed if installed.is_dir() else WEB
+
 API = "/api/v1"
 SESSION_COOKIE = "__Host-tq_session"
 CSRF_COOKIE = "transferiq_csrf"
@@ -202,6 +207,53 @@ async def apply_update_route(request: Request):
     response.headers["Cache-Control"] = "no-store"
     return response
 
+
+
+@app.get(API + "/pwa-updates/check")
+async def check_pwa_updates_route(request: Request):
+    _, session = _session(request)
+    if session is None:
+        return _error("Authentication required", 401)
+    try:
+        release = updates.check_latest_release()
+        result = {"update_available": bool(release.get("update_available") and release.get("pwa_download_url")),
+                  "latest_version": release.get("latest_version"),
+                  "download_url": release.get("pwa_download_url"),
+                  "checksum_url": release.get("pwa_checksum_url")}
+        return JSONResponse({"data": result, "meta": _meta()}, headers={"Cache-Control": "no-store"})
+    except updates.ReleaseCheckUnavailable:
+        return _error("Release service is temporarily unavailable", 503)
+
+
+@app.post(API + "/pwa-updates/apply")
+async def apply_pwa_update_route(request: Request):
+    if not _secure_request(request):
+        return _error("HTTPS is required for PWA updates", 400)
+    client = request.client
+    try:
+        local_peer = client is not None and ipaddress.ip_address(client.host).is_loopback
+    except ValueError:
+        local_peer = False
+    if not _is_loopback_hostname(request.url.hostname) or not local_peer:
+        return _error("PWA updates are available only through the local engine", 403)
+    _, session = _session(request)
+    if session is None:
+        return _error("Authentication required", 401)
+    if not _csrf_valid(request):
+        return _error("CSRF validation failed", 403)
+    try:
+        release = updates.check_latest_release()
+        if not release.get("update_available") or not release.get("pwa_download_url"):
+            return _error("No PWA update is currently available", 409)
+        result = pwa_updates.install_update(release["pwa_download_url"], release["pwa_checksum_url"])
+        result["version"] = release["latest_version"]
+        return JSONResponse({"data": result, "meta": _meta()}, headers={"Cache-Control": "no-store"})
+    except pwa_updates.PwaUpdateError as exc:
+        return _error(str(exc), 502)
+    except updates.ReleaseCheckUnavailable:
+        return _error("Release service is temporarily unavailable", 503)
+    except Exception:
+        return _error("PWA update failed; the previous web interface was retained", 500)
 
 @app.post(API + "/auth/local-setup-proof")
 async def local_setup_proof(request: Request):
@@ -707,13 +759,13 @@ async def get_transfer_route(transfer_id: str, request: Request):
 
 @app.get("/")
 async def home():
-    return FileResponse(WEB / "index.html")
+    return FileResponse(web_root() / "index.html")
 
 
 @app.get("/{asset_path:path}")
 async def assets(asset_path: str):
-    candidate = (WEB / asset_path).resolve()
-    if asset_path not in {"styles.css", "app.js", "manifest.webmanifest", "sw.js"} or candidate.parent != WEB.resolve() or not candidate.is_file():
+    candidate = (web_root() / asset_path).resolve()
+    if asset_path not in {"styles.css", "app.js", "manifest.webmanifest", "sw.js"} or candidate.parent != web_root().resolve() or not candidate.is_file():
         return JSONResponse({"detail": "Not found"}, status_code=404)
     return FileResponse(candidate)
 

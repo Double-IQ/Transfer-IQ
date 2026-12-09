@@ -110,6 +110,20 @@ jobs:
           db.close()
           PY
 
+      - name: Build per-file PWA update manifest
+        run: |
+          python3 - <<'PY'
+          import hashlib, json
+          from pathlib import Path
+          tag = "${{ github.ref_name }}" if "${{ github.ref_type }}" == "tag" else "main"
+          names = ["index.html", "styles.css", "app.js", "manifest.webmanifest", "sw.js"]
+          files = {}
+          for name in names:
+              files[name] = {"sha256": hashlib.sha256(Path(name).read_bytes()).hexdigest(), "url": f"https://raw.githubusercontent.com/Double-IQ/Transfer-IQ/{tag}/{name}"}
+          Path("dist/PWA-MANIFEST.json").write_text(json.dumps({"version": Path("VERSION").read_text().strip(), "files": files}, sort_keys=True))
+          PY
+          sha256sum dist/PWA-MANIFEST.json > dist/PWA-SHA256SUMS
+
       - name: Generate release checksum
         run: sha256sum dist/TransferIQ-Linux-x86_64.zip > dist/SHA256SUMS
 
@@ -117,7 +131,7 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/v')
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" dist/TransferIQ-Linux-x86_64.zip dist/SHA256SUMS --title "TransferIQ $GITHUB_REF_NAME" --generate-notes
+        run: gh release create "$GITHUB_REF_NAME" dist/TransferIQ-Linux-x86_64.zip dist/SHA256SUMS dist/PWA-MANIFEST.json dist/PWA-SHA256SUMS --title "TransferIQ $GITHUB_REF_NAME" --generate-notes
 
       - name: Upload Linux desktop package
         uses: actions/upload-artifact@v4

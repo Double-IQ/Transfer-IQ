@@ -346,11 +346,15 @@
   function triggerUpdateCheck(){if(updateCheckStarted)return;updateCheckStarted=true;checkForUpdates(true);}
   async function checkForUpdates(alreadyAuthenticated=false){
     if(!authenticated&&!alreadyAuthenticated){try{await ensureLogin();}catch(error){$("updateStatus").textContent="Update check unavailable · "+error.message;}return;}
-    const button=$("checkUpdates"),status=$("updateStatus"),install=$("installUpdate");
+    const button=$("checkUpdates"),status=$("updateStatus"),install=$("installUpdate"),pwaInstall=$("installPwaUpdate");
     button.disabled=true;button.textContent="Checking…";status.textContent="Checking latest stable release…";
     try{
       const result=await api("/updates/check"),data=result.data;
-      if(data.update_available){
+      let pwaCheck={data:{update_available:false}};try{pwaCheck=await api("/pwa-updates/check");}catch(_){}
+      pwaInstall.hidden=!pwaCheck.data.update_available;
+      pwaInstall.disabled=false;
+      if(pwaCheck.data.update_available){status.textContent="Interface update available · "+pwaCheck.data.latest_version;status.dataset.state="available";install.hidden=true;}
+      else if(data.update_available){
         status.textContent="Update available · "+data.latest_version;
         status.dataset.state="available";status.dataset.url=data.release_url||"";install.hidden=!data.can_install;install.disabled=false;install.textContent="Install update";
         status.title=data.release_notes||"A newer TransferIQ release is available.";
@@ -362,6 +366,19 @@
     finally{button.disabled=false;button.textContent="Check updates";}
   }
   $("checkUpdates").addEventListener("click",()=>checkForUpdates());
+
+  $("installPwaUpdate").addEventListener("click",async()=>{
+    const button=$("installPwaUpdate"),status=$("updateStatus");
+    if(!confirm("Install the verified interface update now? Your transfer engine and saved data will not be replaced."))return;
+    button.disabled=true;button.textContent="Updating…";status.textContent="Downloading and verifying changed interface files…";
+    try{
+      const result=await api("/pwa-updates/apply",{method:"POST",body:"{}"});
+      status.textContent="Interface updated · "+result.data.version+" · "+result.data.files.length+" files";
+      if("serviceWorker" in navigator){const registrations=await navigator.serviceWorker.getRegistrations();await Promise.all(registrations.map(registration=>registration.unregister()));}
+      if("caches" in window){const keys=await caches.keys();await Promise.all(keys.map(key=>caches.delete(key)));}
+      window.location.reload();
+    }catch(error){status.textContent="Interface update failed · "+error.message;button.disabled=false;button.textContent="Update interface";}
+  });
   $("installUpdate").addEventListener("click",async()=>{
     const button=$("installUpdate"),status=$("updateStatus");
     if(!confirm("Install this verified Linux update now? TransferIQ will restart. Make sure no other work is in progress."))return;
