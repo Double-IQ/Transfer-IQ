@@ -12,7 +12,7 @@ import os
 import secrets
 import subprocess
 import uuid
-from . import updates
+from . import updates, pwa_updates
 
 from fastapi import FastAPI, Request, Response
 from fastapi.responses import FileResponse, JSONResponse
@@ -23,6 +23,11 @@ from . import auth, connections, protocols, vault, transfers, filesystem, worker
 
 ROOT = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parents[2]))
 WEB = ROOT
+
+def web_root() -> Path:
+    installed = pwa_updates.installed_web_root()
+    return installed if installed.is_dir() else WEB
+
 API = "/api/v1"
 SESSION_COOKIE = "__Host-tq_session"
 CSRF_COOKIE = "transferiq_csrf"
