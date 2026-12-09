@@ -350,7 +350,11 @@
     button.disabled=true;button.textContent="Checking…";status.textContent="Checking latest stable release…";
     try{
       const result=await api("/updates/check"),data=result.data;
-      if(data.update_available){
+      let pwaCheck={data:{update_available:false}};try{pwaCheck=await api("/pwa-updates/check");}catch(_){}
+      pwaInstall.hidden=!pwaCheck.data.update_available;
+      pwaInstall.disabled=false;
+      if(pwaCheck.data.update_available){status.textContent="Interface update available · "+pwaCheck.data.latest_version;status.dataset.state="available";install.hidden=true;}
+      else if(data.update_available){
         status.textContent="Update available · "+data.latest_version;
         status.dataset.state="available";status.dataset.url=data.release_url||"";install.hidden=!data.can_install;install.disabled=false;install.textContent="Install update";
         status.title=data.release_notes||"A newer TransferIQ release is available.";
