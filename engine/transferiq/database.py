@@ -8,7 +8,8 @@ import sys
 import time
 from pathlib import Path
 
-# Resolve migrations from the engine package root so Enzonic deployments include them.\nMIGRATIONS = Path(__file__).resolve().parents[1] / "database" / "migrations"
+# Resolve migrations from the engine package root so Enzonic deployments include them.
+MIGRATIONS = Path(__file__).resolve().parents[1] / "database" / "migrations"
 ENGINE_VERSION = "0.1.0"
 
 
