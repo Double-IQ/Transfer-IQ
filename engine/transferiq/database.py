@@ -8,8 +8,7 @@ import sys
 import time
 from pathlib import Path
 
-ROOT = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parents[2]))
-MIGRATIONS = ROOT / "database" / "migrations"
+# Keep migrations inside the engine deployment root. Enzonic deploys the engine/\n# directory as its project root, so repository-level files are not packaged.\nMIGRATIONS = Path(__file__).resolve().parents[1] / "database" / "migrations"
 ENGINE_VERSION = "0.1.0"
 
 
