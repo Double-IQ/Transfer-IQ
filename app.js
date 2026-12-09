@@ -5,7 +5,6 @@
   let editingSite = null;
   let authenticated = false;
   let updateCheckStarted = false;
-  let updateCheckStarted = false;
   let currentLocalRoot = null;
   let currentLocalPath = ".";
   let selectedLocalPath = null;
