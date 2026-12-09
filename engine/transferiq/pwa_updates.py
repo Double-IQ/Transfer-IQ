@@ -84,7 +84,7 @@ def install_update(archive_url: str, checksum_url: str) -> dict:
     root = installed_web_root()
     root.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     staging = Path(tempfile.mkdtemp(prefix=".pwa-update-", dir=root.parent))
-    backup = root.parent / (".web-rollback-" + next(tempfile._get_candidate_names()))
+    backup = root.parent / (".web-rollback-" + uuid.uuid4().hex)
     try:
         for name, content in assets.items():
             target = staging / name
