@@ -32,6 +32,6 @@ def check_latest_release() -> dict:
     except ValueError: available=False
     assets={x.get("name"):x.get("browser_download_url") for x in release.get("assets",[])}
     package,checksum=assets.get("TransferIQ-Linux-x86_64.zip"),assets.get("SHA256SUMS")
-    pwa_package,pwa_checksum=assets.get("TransferIQ-PWA-assets.zip"),assets.get("PWA-SHA256SUMS")
+    pwa_package,pwa_checksum=assets.get("PWA-MANIFEST.json"),assets.get("PWA-SHA256SUMS")
     available=bool(available and package and checksum)
     return {"current_version":current,"latest_version":tag.lstrip("v") or None,"update_available":available,"download_url":package if available else None,"checksum_url":checksum if available else None,"release_notes":str(release.get("body",""))[:4000],"release_url":release.get("html_url"),"pwa_download_url":pwa_package if available and pwa_checksum else None,"pwa_checksum_url":pwa_checksum if available and pwa_checksum else None}

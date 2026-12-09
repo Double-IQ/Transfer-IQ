@@ -1,92 +1,71 @@
-"""Verified, rollback-safe incremental updates for the Linux PWA assets."""
+"""Verified per-file incremental updates for the Linux PWA."""
 from __future__ import annotations
-
-import hashlib
-import json
-import os
-import shutil
-import tempfile
-import urllib.request
-import zipfile
-from pathlib import Path, PurePosixPath
-
+import hashlib, json, os, shutil, tempfile, urllib.request, uuid
+from pathlib import Path
 from .database import database_path
-
 ASSETS = {"index.html", "styles.css", "app.js", "manifest.webmanifest", "sw.js"}
-MAX_ARCHIVE = 8 * 1024 * 1024
-USER_AGENT = "TransferIQ-PWA-Updater"
-
-
+MAX_MANIFEST = 64 * 1024
+MAX_ASSET = 2 * 1024 * 1024
 class PwaUpdateError(Exception):
     pass
-
-
 def installed_web_root() -> Path:
     return database_path().parent / "web"
-
-
 def _download(url: str, limit: int) -> bytes:
     if not isinstance(url, str) or not url.startswith("https://"):
-        raise PwaUpdateError("Update asset URL must use HTTPS")
-    request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+        raise PwaUpdateError("Update URL must use HTTPS")
+    request = urllib.request.Request(url, headers={"User-Agent": "TransferIQ-PWA-Updater"})
     try:
         with urllib.request.urlopen(request, timeout=20) as response:
             data = response.read(limit + 1)
     except Exception as exc:
-        raise PwaUpdateError("Unable to download the PWA update") from exc
+        raise PwaUpdateError("Unable to download a PWA update file") from exc
     if len(data) > limit:
-        raise PwaUpdateError("PWA update exceeds the permitted size")
+        raise PwaUpdateError("PWA update file exceeds the permitted size")
     return data
-
-
-def _verify_archive(data: bytes, checksum_url: str) -> dict[str, bytes]:
-    checksum_text = _download(checksum_url, 64 * 1024).decode("ascii")
+def _manifest(manifest_url: str, checksum_url: str) -> dict:
+    raw = _download(manifest_url, MAX_MANIFEST)
+    checksums = _download(checksum_url, 64 * 1024).decode("ascii")
     expected = {}
-    for line in checksum_text.splitlines():
-        parts = line.strip().split()
-        if len(parts) == 2 and parts[1] == "TransferIQ-PWA-assets.zip":
-            expected[parts[1]] = parts[0].lower()
-    digest = hashlib.sha256(data).hexdigest()
-    if expected.get("TransferIQ-PWA-assets.zip") != digest:
-        raise PwaUpdateError("PWA archive checksum verification failed")
-    result: dict[str, bytes] = {}
+    for line in checksums.splitlines():
+        fields = line.strip().split()
+        if len(fields) == 2:
+            expected[fields[1].lstrip("*")] = fields[0].lower()
+    if hashlib.sha256(raw).hexdigest() != expected.get("PWA-MANIFEST.json"):
+        raise PwaUpdateError("PWA manifest checksum verification failed")
     try:
-        with zipfile.ZipFile(__import__("io").BytesIO(data)) as archive:
-            names = archive.namelist()
-            if len(names) != len(set(names)) or len(names) > len(ASSETS) + 1:
-                raise PwaUpdateError("PWA archive contains unexpected entries")
-            manifest = json.loads(archive.read("manifest.json"))
-            hashes = manifest.get("files")
-            if not isinstance(hashes, dict) or set(hashes) != ASSETS:
-                raise PwaUpdateError("PWA manifest has an invalid asset list")
-            for name in names:
-                if name == "manifest.json":
-                    continue
-                path = PurePosixPath(name)
-                if path.is_absolute() or len(path.parts) != 1 or name not in ASSETS:
-                    raise PwaUpdateError("PWA archive contains an unsafe path")
-                content = archive.read(name)
-                if hashlib.sha256(content).hexdigest() != hashes[name]:
-                    raise PwaUpdateError(f"Integrity check failed for {name}")
-                result[name] = content
-    except PwaUpdateError:
-        raise
+        manifest = json.loads(raw)
     except Exception as exc:
-        raise PwaUpdateError("PWA archive is invalid") from exc
-    if set(result) != ASSETS:
-        raise PwaUpdateError("PWA archive is missing required assets")
-    return result
-
-
-def install_update(archive_url: str, checksum_url: str) -> dict:
-    data = _download(archive_url, MAX_ARCHIVE)
-    assets = _verify_archive(data, checksum_url)
+        raise PwaUpdateError("PWA manifest is invalid") from exc
+    files = manifest.get("files")
+    if not isinstance(files, dict) or set(files) != ASSETS:
+        raise PwaUpdateError("PWA manifest has an invalid asset list")
+    for item in files.values():
+        if (not isinstance(item, dict) or not isinstance(item.get("sha256"), str)
+                or len(item["sha256"]) != 64 or not isinstance(item.get("url"), str)
+                or not item["url"].startswith("https://raw.githubusercontent.com/")):
+            raise PwaUpdateError("PWA manifest contains an unsafe asset entry")
+    return manifest
+def install_update(manifest_url: str, checksum_url: str) -> dict:
+    manifest = _manifest(manifest_url, checksum_url)
     root = installed_web_root()
     root.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    changed = {}
+    for name, item in manifest["files"].items():
+        current = root / name
+        if current.is_file() and hashlib.sha256(current.read_bytes()).hexdigest() == item["sha256"]:
+            continue
+        content = _download(item["url"], MAX_ASSET)
+        if hashlib.sha256(content).hexdigest() != item["sha256"]:
+            raise PwaUpdateError("Integrity verification failed for " + name)
+        changed[name] = content
+    if not changed:
+        return {"state": "CURRENT", "files": [], "bytes": 0}
     staging = Path(tempfile.mkdtemp(prefix=".pwa-update-", dir=root.parent))
     backup = root.parent / (".web-rollback-" + uuid.uuid4().hex)
     try:
-        for name, content in assets.items():
+        if root.exists():
+            shutil.copytree(root, staging, dirs_exist_ok=True)
+        for name, content in changed.items():
             target = staging / name
             target.write_bytes(content)
             target.chmod(0o600)
@@ -98,8 +77,7 @@ def install_update(archive_url: str, checksum_url: str) -> dict:
             if backup.exists():
                 os.replace(backup, root)
             raise
-        if backup.exists():
-            shutil.rmtree(backup)
+        shutil.rmtree(backup, ignore_errors=True)
     except Exception:
         if root.exists() and backup.exists():
             shutil.rmtree(root, ignore_errors=True)
@@ -107,4 +85,4 @@ def install_update(archive_url: str, checksum_url: str) -> dict:
         raise
     finally:
         shutil.rmtree(staging, ignore_errors=True)
-    return {"state": "INSTALLED", "files": sorted(assets), "bytes": sum(map(len, assets.values()))}
+    return {"state": "INSTALLED", "files": sorted(changed), "bytes": sum(map(len, changed.values()))}
