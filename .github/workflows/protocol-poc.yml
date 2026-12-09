@@ -1,0 +1,35 @@
+name: Protocol harness validation
+
+on:
+  push:
+    paths:
+      - 'research/protocol-poc/**'
+      - '.github/workflows/protocol-poc.yml'
+  pull_request:
+    paths:
+      - 'research/protocol-poc/**'
+      - '.github/workflows/protocol-poc.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  protocol-harness:
+    name: Protocol harness static and unit checks
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install test dependency
+        run: python -m pip install --disable-pip-version-check pytest==8.3.5 'paramiko>=3.4,<5'
+      - name: Compile harness
+        run: python -m py_compile research/protocol-poc/protocol_test.py
+      - name: Check command-line help without network access
+        run: python research/protocol-poc/protocol_test.py --help
+      - name: Run offline unit tests
+        run: python -m pytest -q research/protocol-poc/test_protocol_harness.py

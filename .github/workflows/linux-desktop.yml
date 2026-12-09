@@ -1,0 +1,142 @@
+name: TransferIQ Linux desktop build
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    tags: ["v*"]
+    paths:
+      - "engine/**"
+      - "database/migrations/**"
+      - "index.html"
+      - "styles.css"
+      - "app.js"
+      - "manifest.webmanifest"
+      - "sw.js"
+      - "VERSION"
+      - "engine/transferiq/updates.py"
+      - "TransferIQ-Linux.spec"
+      - "packaging/linux/**"
+      - ".github/workflows/linux-desktop.yml"
+
+permissions:
+  contents: write
+
+jobs:
+  linux-x86_64:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Install Python, Tk and virtual-environment support
+        run: sudo apt-get update && sudo apt-get install -y python3 python3-venv python3-tk
+
+      - name: Install engine and freezer dependencies
+        run: |
+          python3 -m venv .build-venv
+          .build-venv/bin/python -m pip install --upgrade pip
+          .build-venv/bin/python -m pip install -r engine/requirements.txt pyinstaller==6.16.0
+          .build-venv/bin/python -c "import tkinter"
+
+      - name: Set release version
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: printf '%s' "${GITHUB_REF_NAME#v}" > VERSION
+
+      - name: Build standalone engine and native picker
+        run: .build-venv/bin/pyinstaller --clean --noconfirm TransferIQ-Linux.spec
+
+      - name: Build standalone updater helper
+        run: .build-venv/bin/pyinstaller --noconfirm --onefile --name transferiq-updater engine/transferiq/updater_cli.py
+
+      - name: Assemble Linux user installer
+        run: |
+          mkdir -p dist/TransferIQ-Linux
+          cp dist/transferiq-engine dist/TransferIQ-Linux/
+          cp dist/transferiq-picker dist/TransferIQ-Linux/
+          cp dist/transferiq-updater dist/TransferIQ-Linux/
+          cp packaging/linux/install-linux.sh dist/TransferIQ-Linux/
+          cp packaging/linux/Install-TransferIQ.desktop dist/TransferIQ-Linux/
+          cp packaging/linux/README.txt dist/TransferIQ-Linux/
+          chmod 0755 dist/TransferIQ-Linux/transferiq-engine
+          chmod 0755 dist/TransferIQ-Linux/transferiq-picker
+          chmod 0755 dist/TransferIQ-Linux/transferiq-updater
+          chmod 0755 dist/TransferIQ-Linux/install-linux.sh
+          chmod 0755 dist/TransferIQ-Linux/Install-TransferIQ.desktop
+          cd dist && zip -r -X TransferIQ-Linux-x86_64.zip TransferIQ-Linux
+
+      - name: Smoke-test frozen engine and bundled PWA assets
+        env:
+          TRANSFERIQ_DATA_DIR: ${{ runner.temp }}/transferiq-smoke-data
+          TRANSFERIQ_PORT: "18765"
+          TRANSFERIQ_NO_BROWSER: "1"
+        run: |
+          set -x
+          mkdir -p "$TRANSFERIQ_DATA_DIR"
+          dist/transferiq-engine > "$RUNNER_TEMP/transferiq-engine.log" 2>&1 &
+          ENGINE_PID=$!
+          cleanup() {
+            kill "$ENGINE_PID" 2>/dev/null || true
+            wait "$ENGINE_PID" 2>/dev/null || true
+          }
+          trap cleanup EXIT
+          READY=0
+          for attempt in $(seq 1 40); do
+            if curl --fail --silent http://127.0.0.1:18765/api/health >/dev/null; then
+              READY=1
+              break
+            fi
+            sleep 0.5
+          done
+          if [ "$READY" -ne 1 ]; then
+            cat "$RUNNER_TEMP/transferiq-engine.log"
+            exit 1
+          fi
+          curl --fail --silent http://localhost:18765/ | grep -q "TransferIQ"
+          curl --fail --silent http://localhost:18765/app.js | grep -q "queueSelectedTransfer"
+          curl --fail --silent http://127.0.0.1:18765/api/health | grep -q '"status":"ready"'
+          echo "Checking localhost first-run setup proof"
+          curl --fail --silent -X POST http://localhost:18765/api/v1/auth/local-setup-proof \
+            -H 'Origin: http://localhost:18765' \
+            -H 'Sec-Fetch-Site: same-origin'
+          echo "Checking applied database migrations"
+          python3 - "$TRANSFERIQ_DATA_DIR/transferiq.sqlite3" <<'PY'
+          import sqlite3
+          import sys
+          db = sqlite3.connect(sys.argv[1])
+          applied = db.execute("SELECT COUNT(*) FROM schema_migrations").fetchone()[0]
+          assert applied >= 5, f"expected at least five migrations, found {applied}"
+          db.close()
+          PY
+
+      - name: Build per-file PWA update manifest
+        run: |
+          python3 - <<'PY'
+          import hashlib, json
+          from pathlib import Path
+          tag = "${{ github.ref_name }}" if "${{ github.ref_type }}" == "tag" else "main"
+          names = ["index.html", "styles.css", "app.js", "manifest.webmanifest", "sw.js"]
+          files = {}
+          for name in names:
+              files[name] = {"sha256": hashlib.sha256(Path(name).read_bytes()).hexdigest(), "url": f"https://raw.githubusercontent.com/Double-IQ/Transfer-IQ/{tag}/{name}"}
+          Path("dist/PWA-MANIFEST.json").write_text(json.dumps({"version": Path("VERSION").read_text().strip(), "files": files}, sort_keys=True))
+          PY
+          sha256sum dist/PWA-MANIFEST.json > dist/PWA-SHA256SUMS
+
+      - name: Generate release checksum
+        run: sha256sum dist/TransferIQ-Linux-x86_64.zip > dist/SHA256SUMS
+
+      - name: Publish versioned Linux release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" dist/TransferIQ-Linux-x86_64.zip dist/SHA256SUMS dist/PWA-MANIFEST.json dist/PWA-SHA256SUMS --title "TransferIQ $GITHUB_REF_NAME" --generate-notes
+
+      - name: Upload Linux desktop package
+        uses: actions/upload-artifact@v4
+        with:
+          name: TransferIQ-Linux-x86_64
+          path: dist/TransferIQ-Linux-x86_64.zip
+          if-no-files-found: error
+          retention-days: 30
