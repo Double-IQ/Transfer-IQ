@@ -11,6 +11,7 @@ import ipaddress
 import os
 import secrets
 import subprocess
+import threading
 import uuid
 from . import updates, pwa_updates
 
@@ -32,6 +33,7 @@ API = "/api/v1"
 SESSION_COOKIE = "__Host-tq_session"
 CSRF_COOKIE = "transferiq_csrf"
 COOKIE_MAX_AGE = 43200
+_worker_start_lock = threading.Lock()
 
 
 @asynccontextmanager
@@ -113,13 +115,52 @@ def _csrf_valid(request: Request) -> bool:
                 and origin and origin == str(request.base_url).rstrip("/"))
 
 
+def _wake_embedded_worker() -> dict:
+    """Start (or restart) the embedded worker when a health request wakes the app."""
+    if os.environ.get("TRANSFERIQ_WORKER_ENABLED", "1").strip().lower() in {"0", "false", "no", "off"}:
+        return {"state": "disabled", "worker_id": None, "heartbeat_at": None,
+                "supervisor_running": False}
+    with _worker_start_lock:
+        try:
+            # Some function hosts do not consistently run ASGI lifespan hooks.
+            # Make the health-triggered cold-start path safe in either case.
+            apply_migrations()
+        except Exception as exc:
+            return {"state": "unavailable", "worker_id": None, "heartbeat_at": None,
+                    "supervisor_running": False, "diagnostic": type(exc).__name__}
+        supervisor = getattr(app.state, "worker_supervisor", None)
+        if supervisor is None or not supervisor.running:
+            supervisor = worker_supervisor.WorkerSupervisor()
+            app.state.worker_supervisor = supervisor
+            supervisor.start()
+        try:
+            worker = worker_runtime.worker_status()
+        except Exception as exc:
+            worker = {"state": "unknown", "worker_id": None, "heartbeat_at": None,
+                      "diagnostic": type(exc).__name__}
+        worker["supervisor_running"] = supervisor.running
+        if worker["state"] == "offline" and supervisor.running:
+            worker["state"] = "starting"
+        return worker
+
+
 @app.get("/api/health")
 async def health():
+    # Enzonic may cold-start an instance without running a persistent worker
+    # process. A health request is also a wake signal for the embedded worker.
+    worker = _wake_embedded_worker()
+    persistence = "ready"
     try:
-        worker = worker_runtime.worker_status()
+        db = connect()
+        try:
+            db.execute("SELECT 1").fetchone()
+        finally:
+            db.close()
     except Exception:
-        worker = {"state": "unknown", "worker_id": None, "heartbeat_at": None}
-    return JSONResponse({"service": "TransferIQ Engine", "status": "ready", "persistence": "ready", "version": updates.current_version(),
+        persistence = "unavailable"
+    return JSONResponse({"service": "TransferIQ Engine",
+                         "status": "ready" if persistence == "ready" else "degraded",
+                         "persistence": persistence, "version": updates.current_version(),
                          "worker": worker,
                          "capabilities": {"connections": True, "remote_browsing": True, "transfers": False}})
 
