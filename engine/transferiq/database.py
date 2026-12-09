@@ -8,8 +8,8 @@ import sys
 import time
 from pathlib import Path
 
-ROOT = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parents[2]))
-MIGRATIONS = ROOT / "database" / "migrations"
+# Resolve migrations from the engine package root so Enzonic deployments include them.
+MIGRATIONS = Path(__file__).resolve().parents[1] / "database" / "migrations"
 ENGINE_VERSION = "0.1.0"
 
 
